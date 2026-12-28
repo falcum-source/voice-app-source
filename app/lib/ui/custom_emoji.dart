@@ -349,7 +349,7 @@ class ServerAvatar extends StatelessWidget {
     if (version == null) return initials;
     final api = AppScope.of(context).api;
     return settledBuilder(
-      iconPictures.load('server:$id:$version', () => api.groupIcon(id), server: api.baseUrl),
+      iconPictures.load('server:$id:$version', () => api.groupIcon(id, version), server: api.baseUrl),
       builder: (context, got) => got.data == null ? initials : show(got.data!),
     );
   }

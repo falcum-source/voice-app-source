@@ -17,7 +17,7 @@ import 'custom_emoji.dart' show ServerAvatar;
 import 'home_screen.dart' show openChannel;
 import 'server_banner.dart';
 import 'theme.dart';
-import 'window_active.dart' show SlowClock, whileShown;
+import 'window_active.dart' show SlowClock, whileShown, windowShown;
 
 /// An invite or friend link, taken apart.
 typedef AppLink = ({bool invite, String code});
@@ -351,15 +351,56 @@ class AppLinkCard extends StatefulWidget {
 
 enum _LinkError { expired, temporary }
 
+// Copies of a posted invite share the lookup and its refreshes. Keep the last good card while checking
+// again when the chat reopens, and while it's on screen (also for people who haven't joined the server).
+class _LinkLookup extends ValueNotifier<Object?> {
+  _LinkLookup() : super(null);
+
+  int _loadId = 0;
+  Timer? _timer;
+
+  void watch(Api api, AppLink link, VoidCallback changed) {
+    final first = !hasListeners;
+    addListener(changed);
+    if (first && (link.invite || value == null || value is _LinkError)) unawaited(load(api, link));
+  }
+
+  void unwatch(VoidCallback changed) {
+    removeListener(changed);
+    if (!hasListeners) _timer?.cancel();
+  }
+
+  Future<void> load(Api api, AppLink link) async {
+    _timer?.cancel();
+    final request = ++_loadId;
+    final session = (api.baseUrl, api.token);
+    Object result;
+    try {
+      result = link.invite ? await api.inviteInfo(link.code) : await api.friendLinkInfo(link.code);
+    } catch (e) {
+      result = e is ApiException && e.status == 404 ? _LinkError.expired : _LinkError.temporary;
+    }
+    // A check from before opening server settings can arrive after the one on return.
+    if (request != _loadId || session != (api.baseUrl, api.token)) return;
+    if (result != _LinkError.temporary || value == null) value = result;
+    if (hasListeners && value is InviteInfo) {
+      _timer = Timer(const Duration(seconds: 30), () {
+        if (session == (api.baseUrl, api.token)) unawaited(load(api, link));
+      });
+    }
+  }
+}
+
 class _AppLinkCardState extends State<AppLinkCard> {
   // Whether an invite was accepted or a request was sent belongs to this signed-in account.
-  static final _cache = Expando<Map<String, Future<Object?>>>();
-  static const _gone = _LinkError.expired;
+  static final _cache = Expando<Map<String, _LinkLookup>>();
   static const _failed = _LinkError.temporary;
 
-  Object? data;
+  late _LinkLookup _lookup;
+  Object? get data => _lookup.value;
   bool busy = false;
-  int _loadId = 0;
+  bool _watching = false;
+  bool _onPage = false;
   Object? _owner;
   String? _lastKey;
   String get _key => '${widget.state.api.baseUrl}/${widget.link.invite}/${widget.link.code.toUpperCase()}';
@@ -368,39 +409,61 @@ class _AppLinkCardState extends State<AppLinkCard> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    windowShown.addListener(_windowChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _onPage = TickerMode.valuesOf(context).enabled;
+    _sync();
   }
 
   @override
   void didUpdateWidget(AppLinkCard old) {
     super.didUpdateWidget(old);
-    if (_lastKey != _key || !identical(_owner, _account)) {
-      data = null;
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    windowShown.removeListener(_windowChanged);
+    if (_watching) _lookup.unwatch(_changed);
+    super.dispose();
+  }
+
+  void _windowChanged() {
+    if (!widget.link.invite) return;
+    _sync();
+    if (_watching) setState(() {}); // A lookup may have finished while the window was hidden.
+  }
+
+  void _sync() {
+    final key = _key;
+    final owner = _account;
+    if (_lastKey != key || !identical(_owner, owner)) {
+      if (_watching) _lookup.unwatch(_changed);
+      _watching = false;
       busy = false;
-      unawaited(_load());
+      _lastKey = key;
+      _owner = owner;
+      final seen = _cache[owner] ??= {};
+      _lookup = seen.remove(key) ?? _LinkLookup();
+      seen[key] = _lookup;
+      if (seen.length > 128) seen.remove(seen.keys.first);
+    }
+    final watch = !widget.link.invite || (_onPage && windowShown.value);
+    if (watch == _watching) return;
+    _watching = watch;
+    if (watch) {
+      _lookup.watch(widget.state.api, widget.link, _changed);
+    } else {
+      _lookup.unwatch(_changed);
     }
   }
 
-  // Keep showing the previous result on a failed refresh. Only a missing link is expired.
-  Future<void> _load({bool fresh = false}) async {
-    final load = ++_loadId;
-    final key = _lastKey = _key;
-    final owner = _owner = _account;
-    final seen = _cache[owner] ??= {};
-    final cached = seen.remove(key);
-    final link = widget.link;
-    final api = widget.state.api;
-    late final Future<Object?> future;
-    future = (fresh ? null : cached) ??
-        (link.invite ? api.inviteInfo(link.code) : api.friendLinkInfo(link.code)).then<Object?>((v) => v).catchError((Object e) {
-          if (identical(seen[key], future)) seen.remove(key);
-          return e is ApiException && e.status == 404 ? _gone : _failed;
-        });
-    seen[key] = future;
-    if (seen.length > 128) seen.remove(seen.keys.first);
-    final result = await future;
-    if (!mounted || load != _loadId || !identical(owner, _account)) return;
-    if (result != _failed || data == null) setState(() => data = result);
+  void _changed() {
+    if (identical(_owner, _account) && _lastKey == _key) setState(() {});
   }
 
   Future<void> _press() async {
@@ -412,7 +475,7 @@ class _AppLinkCardState extends State<AppLinkCard> {
       if (data != _failed) await openAppLink(context, widget.state, widget.link, known: data);
       // A joined server may have closed this page. In that case look up the link next time.
       if (mounted && _key == key && identical(owner, _account)) {
-        await _load(fresh: true);
+        await _lookup.load(widget.state.api, widget.link);
       } else {
         _cache[owner]?.remove(key);
       }

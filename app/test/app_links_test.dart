@@ -2,10 +2,17 @@ import 'dart:async';
 
 import 'package:destinova/api.dart';
 import 'package:destinova/incoming_links.dart';
+import 'package:destinova/main.dart' show AppScope;
 import 'package:destinova/state.dart';
 import 'package:destinova/ui/app_links.dart';
+import 'package:destinova/ui/custom_emoji.dart' show ServerAvatar;
+import 'package:destinova/ui/server_banner.dart';
 import 'package:destinova/ui/theme.dart';
+import 'package:destinova/ui/window_active.dart' show windowShown;
+import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _Api extends Api {
@@ -13,6 +20,7 @@ class _Api extends Api {
   final requests = <String>[];
   int? failure;
   String? relationship;
+  String? icon, inviteBanner;
   Completer<InviteInfo>? pending;
 
   @override
@@ -20,8 +28,11 @@ class _Api extends Api {
     requests.add(code);
     if (failure != null) throw ApiException(failure!, 'Offline');
     if (pending != null) return pending!.future;
-    return _invite(code);
+    return _invite(code, icon: icon, banner: inviteBanner);
   }
+
+  @override
+  Future<Uint8List?> groupIcon(String groupId, String version) async => null;
 
   @override
   Future<(User, String?)> friendLinkInfo(String code) async {
@@ -30,8 +41,15 @@ class _Api extends Api {
   }
 }
 
-InviteInfo _invite(String code) =>
-    InviteInfo(groupId: 'group', name: 'Gaming community $code', members: 8, joined: false, code: code);
+InviteInfo _invite(String code, {String? icon, String? banner}) => InviteInfo(
+  groupId: 'group',
+  name: 'Gaming community $code',
+  members: 8,
+  joined: false,
+  code: code,
+  icon: icon,
+  banner: banner,
+);
 
 class _State extends Fake implements AppState {
   @override
@@ -52,10 +70,13 @@ Future<void> _card(WidgetTester tester, _State state, _Link link, {double scale 
         data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
         child: child!,
       ),
-      home: Scaffold(
-        body: SizedBox(
-          width: width,
-          child: AppLinkCard(state: state, link: link, bare: true),
+      home: AppScope(
+        state: state,
+        child: Scaffold(
+          body: SizedBox(
+            width: width,
+            child: AppLinkCard(state: state, link: link, bare: true),
+          ),
         ),
       ),
     ),
@@ -118,6 +139,118 @@ void main() {
       expect(appLinkParts(url), isNull, reason: url);
       expect(appLinkOf(url, api), isNull, reason: url);
     }
+  });
+
+  test('a replaced server icon has a new URL in the HTTP cache', () async {
+    final api = Api('https://icons.example.test', token: 'test');
+    addTearDown(api.networkChanged);
+    final icons = <String>[];
+    await http.runWithClient(
+      () async {
+        await api.groupIcon('group', 'first');
+        await api.groupIcon('group', 'second');
+      },
+      () => MockClient((req) async {
+        if (req.url.path == '/api/probe') return http.Response('', 404);
+        expect(req.url.path, '/api/groups/group/icon');
+        icons.add(req.url.query);
+        return http.Response('', 200);
+      }),
+    );
+    expect(icons, ['v=first', 'v=second']);
+  });
+
+  testWidgets('reopening a posted invite checks the same code for new pictures', (tester) async {
+    final state = _State();
+    const link = (invite: true, code: 'PICTURES');
+    await _card(tester, state, link);
+    expect(tester.widget<ServerAvatar>(find.byType(ServerAvatar)).icon, isNull);
+    expect(find.byType(ServerBanner), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    state.api.icon = 'icon1';
+    state.api.inviteBanner = 'banner1';
+    await _card(tester, state, link);
+    expect(tester.widget<ServerAvatar>(find.byType(ServerAvatar)).icon, 'icon1');
+    expect(tester.widget<ServerBanner>(find.byType(ServerBanner)).version, 'banner1');
+    expect(state.api.requests, ['PICTURES', 'PICTURES']);
+  });
+
+  testWidgets('returning from settings refreshes the invite even if an earlier check is still pending', (tester) async {
+    final state = _State();
+    const link = (invite: true, code: 'SETTINGS');
+    await _card(tester, state, link);
+    final pending = state.api.pending = Completer<InviteInfo>();
+    await tester.pump(const Duration(seconds: 30));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())));
+    await tester.pumpAndSettle();
+    state.api.pending = null;
+    state.api.icon = 'changed';
+    state.api.inviteBanner = 'changed';
+    navigator.pop();
+    await tester.pumpAndSettle();
+    pending.complete(_invite(link.code));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ServerAvatar>(find.byType(ServerAvatar)).icon, 'changed');
+    expect(tester.widget<ServerBanner>(find.byType(ServerBanner)).version, 'changed');
+    expect(state.api.requests, hasLength(3));
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
+
+  testWidgets('posted invites share refreshes and follow replacements and removals before joining', (tester) async {
+    final state = _State();
+    state.api.icon = 'old';
+    state.api.inviteBanner = 'first';
+    addTearDown(() => windowShown.value = true);
+    await tester.pumpWidget(
+      AppScope(
+        state: state,
+        child: MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                AppLinkCard(state: state, link: (invite: true, code: 'SAME'), bare: true),
+                AppLinkCard(state: state, link: (invite: true, code: 'same')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    void pictures(String? icon, String? banner) {
+      expect(tester.widgetList<ServerAvatar>(find.byType(ServerAvatar)).map((w) => w.icon), [icon, icon]);
+      expect(
+        tester.widgetList<ServerBanner>(find.byType(ServerBanner)).map((w) => w.version),
+        banner == null ? <String>[] : [banner, banner],
+      );
+    }
+
+    pictures('old', 'first');
+    expect(state.api.requests, hasLength(1));
+    state.api.icon = 'new';
+    state.api.inviteBanner = 'second';
+    await tester.pump(const Duration(seconds: 30));
+    pictures('new', 'second');
+    expect(state.api.requests, hasLength(2));
+    state.api.failure = 503;
+    await tester.pump(const Duration(seconds: 30));
+    pictures('new', 'second');
+    expect(state.api.requests, hasLength(3));
+    windowShown.value = false;
+    state.api.failure = null;
+    state.api.icon = state.api.inviteBanner = null;
+    await tester.pump(const Duration(minutes: 2));
+    expect(state.api.requests, hasLength(3));
+    windowShown.value = true;
+    await tester.pumpAndSettle();
+    pictures(null, null);
+    state.api.failure = 404;
+    await tester.pump(const Duration(seconds: 30));
+    expect(find.text('Invite link expired'), findsNWidgets(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(minutes: 1));
+    expect(state.api.requests, hasLength(5));
   });
 
   testWidgets('a temporary outage offers Retry while an expired invite asks for a new one', (tester) async {

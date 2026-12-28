@@ -4527,7 +4527,7 @@ class Api {
   Future<Group> setGroupIcon(String groupId, Uint8List bytes, String type) =>
       _groupFromBytes(_bytes('PUT', '/api/groups/$groupId/icon', body: bytes, type: type));
   Future<Group> removeGroupIcon(String groupId) => _groupFrom(_send('DELETE', '/api/groups/$groupId/icon'));
-  Future<Uint8List?> groupIcon(String groupId) => _bytes('GET', '/api/groups/$groupId/icon');
+  Future<Uint8List?> groupIcon(String groupId, String version) => _bytes('GET', '/api/groups/$groupId/icon?v=$version');
   Future<Group> setGroupBanner(String groupId, Uint8List bytes, String type) => _groupFromBytes(
     _bytes('PUT', '/api/groups/$groupId/banner', body: bytes, type: type, timeout: const Duration(seconds: 90)),
   );
