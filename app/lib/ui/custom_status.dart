@@ -145,7 +145,9 @@ Color streamColor(String site) => site == 'twitch' ? twitchColor : youtubeColor;
 bool liveOnBoth(List<LiveStream> live) =>
     live.any((s) => s.on == 'twitch') && live.any((s) => s.on == 'youtube');
 
-const simulcastGradient = LinearGradient(colors: [twitchColor, youtubeColor], stops: [.35, .65]);
+// Twitch purple already contains red. Keep the centre violet so the fade
+// doesn't make YouTube red look wider on the thin ring and small LIVE badge.
+const simulcastGradient = LinearGradient(colors: [twitchColor, youtubeColor], stops: [.44, .62]);
 Widget simulcastTint(Widget child) => ShaderMask(
   blendMode: BlendMode.srcIn,
   shaderCallback: simulcastGradient.createShader,
