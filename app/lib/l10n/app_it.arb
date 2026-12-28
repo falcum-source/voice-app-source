@@ -333,6 +333,8 @@
   "changeStream": "Interrompi o modifica lo streaming",
   "stopStream": "Termina streaming",
   "startStream": "Avvia streaming",
+  "liveOnPlatform": "In diretta su {platform}",
+  "liveOnTwitchAndYoutube": "In diretta su Twitch e YouTube",
   "audioRoutes": "Altoparlante, cuffie e microfono",
   "leave": "Esci",
   "leaveVoice": "Esci dalla chat vocale",

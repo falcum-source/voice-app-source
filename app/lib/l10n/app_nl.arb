@@ -333,6 +333,8 @@
   "changeStream": "Stream stoppen of wijzigen",
   "stopStream": "Stream stoppen",
   "startStream": "Stream starten",
+  "liveOnPlatform": "Live op {platform}",
+  "liveOnTwitchAndYoutube": "Live op Twitch en YouTube",
   "audioRoutes": "Luidspreker, koptelefoon en microfoon",
   "leave": "Verlaten",
   "leaveVoice": "Spraakkanaal verlaten",

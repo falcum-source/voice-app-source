@@ -333,6 +333,8 @@
   "changeStream": "Arrêter ou modifier la diffusion",
   "stopStream": "Arrêter la diffusion",
   "startStream": "Lancer la diffusion",
+  "liveOnPlatform": "En direct sur {platform}",
+  "liveOnTwitchAndYoutube": "En direct sur Twitch et YouTube",
   "audioRoutes": "Haut-parleur, casque et micro",
   "leave": "Quitter",
   "leaveVoice": "Quitter le vocal",

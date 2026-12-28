@@ -333,6 +333,8 @@
   "changeStream": "Yayını durdur veya değiştir",
   "stopStream": "Yayını bitir",
   "startStream": "Yayın başlat",
+  "liveOnPlatform": "{platform} üzerinde canlı",
+  "liveOnTwitchAndYoutube": "Twitch ve YouTube’da canlı",
   "audioRoutes": "Hoparlör, kulaklık ve mikrofon",
   "leave": "Ayrıl",
   "leaveVoice": "Sesli sohbetten ayrıl",

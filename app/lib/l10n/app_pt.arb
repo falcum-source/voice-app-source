@@ -333,6 +333,8 @@
   "changeStream": "Parar ou alterar transmissão",
   "stopStream": "Encerrar transmissão",
   "startStream": "Iniciar transmissão",
+  "liveOnPlatform": "Ao vivo: {platform}",
+  "liveOnTwitchAndYoutube": "Ao vivo na Twitch e no YouTube",
   "audioRoutes": "Alto-falante, fones e microfone",
   "leave": "Sair",
   "leaveVoice": "Sair da chamada",
