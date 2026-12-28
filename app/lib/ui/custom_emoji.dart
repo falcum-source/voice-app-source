@@ -13,6 +13,7 @@ import '../desktop.dart';
 import '../main.dart' show AppScope;
 import '../picture_cache.dart';
 import 'app_logo.dart';
+import 'emoji_text.dart';
 import 'theme.dart';
 import 'window_active.dart';
 import 'settled.dart';
@@ -233,7 +234,7 @@ class EmojiGlyph extends StatelessWidget {
   Widget build(BuildContext context) {
     final custom = customEmojiFor(code, group);
     if (custom != null) return CustomEmojiImage(custom, size: size * 1.15, savable: savable);
-    return Text(code, style: TextStyle(fontSize: size));
+    return standardEmoji(code, size);
   }
 }
 
@@ -248,7 +249,7 @@ List<InlineSpan> withCustomEmojis(
   bool savable = true,
   bool onlyMovesWhenPlaying = false,
 }) {
-  final words = plain ?? (String w) => TextSpan(text: w);
+  final words = plain ?? emojiSpan;
   if ((group == null || group.emojis.isEmpty) && !text.contains('<:')) return [words(text)];
   final spans = <InlineSpan>[];
   var at = 0;

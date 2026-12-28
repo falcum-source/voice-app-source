@@ -15,6 +15,7 @@ import '../picked_files.dart';
 import '../state.dart';
 import 'custom_emoji.dart' show ServerAvatar;
 import 'custom_status.dart' show liveOnBoth, simulcastGradient, simulcastTint, streamColor;
+import 'emoji_text.dart';
 import 'media_to_send.dart';
 import 'profile_card.dart' show showProfile;
 import 'theme.dart';
@@ -1293,7 +1294,7 @@ class _StoryReply extends StatefulWidget {
 }
 
 class _StoryReplyState extends State<_StoryReply> {
-  final message = TextEditingController();
+  final message = EmojiTextEditingController();
   bool sending = false;
   String? error;
 
@@ -1347,7 +1348,7 @@ class _StoryReplyState extends State<_StoryReply> {
                         message.text += emoji;
                         message.selection = TextSelection.collapsed(offset: message.text.length);
                       },
-                child: Text(emoji, style: const TextStyle(fontSize: 24)),
+                child: standardEmoji(emoji, 24),
               ),
           ],
         ),

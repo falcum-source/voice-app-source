@@ -54,6 +54,7 @@ import 'dms_view.dart';
 import 'custom_emoji.dart';
 import '../emoji_names.dart';
 import 'emoji_picker.dart';
+import 'emoji_text.dart';
 import 'chat_rows.dart' show sameChatDay;
 import 'com_view.dart';
 import 'cops_view.dart';
@@ -711,7 +712,7 @@ typedef _MessageDraft = ({String text, String? replyId, int? seq, ChatMessage? r
 
 class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   final scroll = ReadingScrollController();
-  final input = TextEditingController();
+  final input = EmojiTextEditingController();
   final focus = FocusNode();
   ChatMessage? replyTo;
   ChatMessage? editing;
@@ -4259,7 +4260,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
                     children: [
                       SizedBox.square(
                         dimension: 28,
-                        child: Center(child: Text(emoji.emoji, style: const TextStyle(fontSize: 22))),
+                        child: Center(child: standardEmoji(emoji.emoji, 22)),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -8258,7 +8259,7 @@ class _QuickEmojisState extends State<_QuickEmojis> {
                   ),
                   const Divider(height: 12),
                 ],
-                Wrap(children: [for (final e in _emoji) _cell(e, Text(e, style: const TextStyle(fontSize: 22)))]),
+                Wrap(children: [for (final e in _emoji) _cell(e, standardEmoji(e, 22))]),
               ],
               Row(
                 children: [

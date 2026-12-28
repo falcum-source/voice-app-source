@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../main.dart';
 import '../room_sounds.dart';
+import 'emoji_text.dart';
 import 'server_settings.dart' show openSoundboardSettings;
 import 'theme.dart';
 
@@ -149,7 +150,7 @@ class _SoundTile extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(sound.emoji, style: TextStyle(fontSize: 26, color: enabled ? null : mutedText)),
+              standardEmoji(sound.emoji, 26, color: enabled ? null : mutedText),
               const SizedBox(height: 4),
               Text(
                 sound.name,

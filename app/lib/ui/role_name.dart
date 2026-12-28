@@ -8,6 +8,7 @@ import '../api.dart';
 import '../main.dart' show AppScope;
 import 'font_choices.dart' show nameStyleOf;
 import 'custom_emoji.dart' show iconPictures;
+import 'emoji_text.dart';
 import 'window_active.dart';
 import 'settled.dart';
 import 'small_picture.dart';
@@ -192,7 +193,7 @@ class RoleIcon extends StatelessWidget {
       return SizedBox(
         width: size,
         height: size,
-        child: FittedBox(child: Text(emoji, style: TextStyle(fontSize: size, height: 1))),
+        child: FittedBox(child: standardEmoji(emoji, size, height: 1)),
       );
     }
     if (version == null) return const SizedBox.shrink();

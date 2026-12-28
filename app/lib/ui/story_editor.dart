@@ -16,6 +16,7 @@ import '../l10n/language.dart';
 import '../video_poster.dart';
 import '../video_source.dart';
 import 'custom_emoji.dart' show ServerAvatar;
+import 'emoji_text.dart';
 import 'theme.dart';
 import 'unsaved_work.dart';
 import 'video_view.dart' show VideoVolume;
@@ -366,7 +367,7 @@ class StoryCanvas extends StatelessWidget {
               fontStyle: item.style % 3 == 2 ? FontStyle.italic : FontStyle.normal,
               color: link ? Colors.white : ink,
               shadows: [Shadow(color: ink == Colors.black ? Colors.white70 : Colors.black87, blurRadius: 5)],
-            ),
+            ).merge(sticker ? emojiStyle : null),
           ),
         ),
       ),
@@ -544,7 +545,7 @@ class _StoryEditorState extends State<StoryEditor> with UnsavedWork {
                   for (final s in _stickers)
                     TextButton(
                       onPressed: () => Navigator.pop(ctx, s),
-                      child: Text(s, style: const TextStyle(fontSize: 32)),
+                      child: standardEmoji(s, 32),
                     ),
                 ],
               ),

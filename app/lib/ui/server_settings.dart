@@ -16,6 +16,7 @@ import 'app_links.dart' show InviteActionButton;
 import 'custom_emoji.dart';
 import 'dialogs.dart';
 import 'emoji_picker.dart' show pickEmoji;
+import 'emoji_text.dart';
 import 'levels_view.dart';
 import 'onboarding.dart' show OnboardingSettings;
 import 'picture_framer.dart';
@@ -513,7 +514,7 @@ class _SoundboardSettings extends StatelessWidget {
           ListTile(
             leading: SizedBox.square(
               dimension: 36,
-              child: Center(child: Text(sound.emoji, style: const TextStyle(fontSize: 24))),
+              child: Center(child: standardEmoji(sound.emoji, 24)),
             ),
             title: Text(sound.name),
             subtitle: sound.length == null

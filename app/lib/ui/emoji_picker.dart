@@ -11,6 +11,7 @@ import '../emoji_names.dart';
 import '../graphics_cache.dart' show LargeBlur;
 import '../main.dart' show AppScope;
 import 'custom_emoji.dart';
+import 'emoji_text.dart';
 import 'theme.dart';
 
 const _categories = <(String, IconData, String)>[
@@ -260,7 +261,7 @@ Widget? emojiFace(String code, Group? group, {double size = 26}) {
     final own = group?.emoji(code);
     return own == null ? null : CustomEmojiImage(own, size: size + 4);
   }
-  return Text(code, style: TextStyle(fontSize: size));
+  return standardEmoji(code, size);
 }
 
 class _EmojiPicker extends StatefulWidget {
@@ -349,7 +350,7 @@ class _EmojiPickerState extends State<_EmojiPicker> {
                 _categories[showing].$1,
                 [
                   for (final e in _categories[showing].$3.split(' '))
-                    if (e.isNotEmpty) _cell(e, Text(e, style: const TextStyle(fontSize: 26))),
+                    if (e.isNotEmpty) _cell(e, standardEmoji(e, 26)),
                 ],
               );
         return Column(

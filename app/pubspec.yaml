@@ -115,6 +115,7 @@ flutter:
   shaders:
     - shaders/grain.frag
   # The app's font on every platform (Inter, cut down to Latin, Greek and Cyrillic; licence in assets/fonts).
+  # Leave U+2764 out of each weight's character map so even plain text fields use the colour emoji heart.
   fonts:
     - family: Inter
       fonts:

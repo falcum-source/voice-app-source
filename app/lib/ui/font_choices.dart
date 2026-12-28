@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart' show nameFontOf;
 import '../calm.dart';
+import 'emoji_text.dart' show emojiStyle;
 
 export '../core/font_match.dart' show likelyFonts, fontStartingWith;
 
@@ -148,8 +149,8 @@ bool get canUseInstalledFonts =>
 /// The family the app's text is in now (null: the system's own), set by [Appearance] from the choice above.
 String? appFontFamily = 'Inter';
 
-/// Where letters the app's font lacks come from.
-List<String> get appFontFallback => appFontFamily == 'Inter' ? const [] : const ['Inter'];
+/// Keep ordinary letters, numbers and punctuation in the chosen font or Inter.
+List<String> get appFontFallback => [if (appFontFamily != 'Inter') 'Inter', emojiStyle.fontFamily!];
 
 var _ownFonts = 0;
 

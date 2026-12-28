@@ -10,6 +10,7 @@ import '../api.dart';
 import '../main.dart';
 import '../state.dart';
 import 'emoji_picker.dart' show pickEmoji;
+import 'emoji_text.dart';
 import 'home_screen.dart' show openChannel;
 import 'role_name.dart';
 import 'server_settings.dart' show roleColors, roleColor;
@@ -421,7 +422,7 @@ class _OptionTile extends StatelessWidget {
         child: Row(
           children: [
             if (option.emoji case final emoji? when emoji.isNotEmpty) ...[
-              Text(emoji, style: const TextStyle(fontSize: 24)),
+              standardEmoji(emoji, 24),
               const SizedBox(width: 12),
             ],
             Expanded(
@@ -800,7 +801,7 @@ class _OnboardingSettingsState extends State<OnboardingSettings> with UnsavedWor
             },
             onLongPress: () => _change(() => option.emoji = null),
             icon: option.emoji?.isNotEmpty == true
-                ? Text(option.emoji!, style: const TextStyle(fontSize: 22))
+                ? standardEmoji(option.emoji!, 22)
                 : const Icon(Icons.add_reaction_outlined),
           ),
           Expanded(
