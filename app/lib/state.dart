@@ -2258,6 +2258,15 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The call roster can arrive before an updated friend list or profile. A DM or
+  /// group share only lasts while that person is still in that particular call.
+  Streaming? streamingOf(User person) {
+    final stream = person.streaming;
+    final call = stream?.callId;
+    if (call != null && !dms.any((d) => d.id == call && d.inCall.any((p) => p.id == person.id))) return null;
+    return stream;
+  }
+
   /// Whether you're already in the call [live] is in.
   bool inCallOfStream(Streaming live) {
     final id = live.callId ?? live.roomId;

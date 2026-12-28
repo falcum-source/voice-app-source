@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../l10n/language.dart';
 import '../state.dart';
 import 'custom_emoji.dart';
 import 'emoji_picker.dart';
@@ -38,10 +39,10 @@ class CustomStatusLine extends StatelessWidget {
 /// Hollow Knight" ([activity]: a game), an app they added by its own text, or "Listening to Song" ([listening]: their
 /// linked Spotify). Nothing when they're doing none of it.
 class ActivityLine extends StatelessWidget {
-  const ActivityLine({super.key, this.activity, this.streaming = false, this.live, this.listening, this.userId, this.api});
+  const ActivityLine({super.key, this.activity, this.streaming = false, this.live = const [], this.listening, this.userId, this.api});
   final Activity? activity;
   final bool streaming;
-  final LiveStream? live;
+  final List<LiveStream> live;
   final Listening? listening;
 
   /// Whose activity it is and the server to ask, for the program's own icon (as on their profile card). Without
@@ -50,15 +51,15 @@ class ActivityLine extends StatelessWidget {
   final Api? api;
 
   /// Whether there's anything to show for these.
-  static bool has(Activity? activity, bool streaming, LiveStream? live, [Listening? listening]) =>
-      activity != null || streaming || live != null || listening != null;
+  static bool has(Activity? activity, bool streaming, List<LiveStream> live, [Listening? listening]) =>
+      activity != null || streaming || live.isNotEmpty || listening != null;
 
   @override
   Widget build(BuildContext context) {
     final activity = this.activity;
     if (!has(activity, streaming, live, listening)) return const SizedBox.shrink();
     // Only music: what they're listening to, with a note in Spotify's green.
-    if (activity == null && !streaming && live == null) {
+    if (activity == null && !streaming && live.isEmpty) {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -75,7 +76,8 @@ class ActivityLine extends StatelessWidget {
         ],
       );
     }
-    final onAir = streaming || live != null;
+    final onAir = streaming || live.isNotEmpty;
+    final both = !streaming && liveOnBoth(live);
     final plain = Icon(
       onAir
           ? Icons.live_tv_rounded
@@ -83,7 +85,7 @@ class ActivityLine extends StatelessWidget {
           ? Icons.apps_rounded
           : Icons.sports_esports_rounded,
       size: 14,
-      color: onAir ? danger : mutedText,
+      color: streaming ? danger : live.isNotEmpty ? streamColor(live.first.on) : mutedText,
     );
     Widget picture(Uint8List png) => ClipRRect(
       borderRadius: BorderRadius.circular(3),
@@ -93,7 +95,7 @@ class ActivityLine extends StatelessWidget {
     final loading = onAir || api == null || userId == null ? null : activityIconOf(api!, userId!, activity!);
     final Widget icon;
     if (onAir) {
-      icon = plain;
+      icon = both ? simulcastTint(plain) : plain;
     } else if (activity!.icon case final mine?) {
       icon = picture(mine);
     } else if (loading != null) {
@@ -116,8 +118,10 @@ class ActivityLine extends StatelessWidget {
                 ? activity != null && activity.kind != 'using'
                       ? 'Streaming ${activity.name}'
                       : 'Streaming now'
-                : live != null
-                ? 'Live on ${live!.site}'
+                : both
+                ? context.l10n.liveOnTwitchAndYoutube
+                : live.isNotEmpty
+                ? context.l10n.liveOnPlatform(live.first.site)
                 : activity!.kind == 'using'
                 ? activity.name
                 : 'Playing ${activity.name}',
@@ -133,6 +137,20 @@ class ActivityLine extends StatelessWidget {
 
 /// Spotify's own green, for "Listening on Spotify".
 const spotifyGreen = Color(0xFF1DB954);
+
+/// The platform colours used on profiles, activity lines and live story bubbles.
+const twitchColor = Color(0xFF9146FF);
+const youtubeColor = Color(0xFFFF0033);
+Color streamColor(String site) => site == 'twitch' ? twitchColor : youtubeColor;
+bool liveOnBoth(List<LiveStream> live) =>
+    live.any((s) => s.on == 'twitch') && live.any((s) => s.on == 'youtube');
+
+const simulcastGradient = LinearGradient(colors: [twitchColor, youtubeColor], stops: [.35, .65]);
+Widget simulcastTint(Widget child) => ShaderMask(
+  blendMode: BlendMode.srcIn,
+  shaderCallback: simulcastGradient.createShader,
+  child: child,
+);
 
 // Others' program icons, by their id (they don't change for an id), shared by the profile card and the small lines.
 final _activityIcons = <String, Future<Uint8List?>>{};

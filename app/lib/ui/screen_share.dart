@@ -881,15 +881,16 @@ class ScreenOffers extends StatelessWidget {
   }
 }
 
-/// The small red LIVE label for someone sharing their screen.
+/// The small LIVE label for a screen share or a stream on another platform.
 class LiveBadge extends StatelessWidget {
-  const LiveBadge({super.key, this.small = false});
+  const LiveBadge({super.key, this.small = false, this.color = danger});
   final bool small;
+  final Color color;
 
   @override
   Widget build(BuildContext context) => Container(
     padding: EdgeInsets.symmetric(horizontal: small ? 4 : 6, vertical: small ? 1 : 2),
-    decoration: BoxDecoration(color: danger, borderRadius: BorderRadius.circular(4)),
+    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4)),
     child: Text(
       'LIVE',
       style: TextStyle(fontSize: small ? 9 : 10, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: .5),

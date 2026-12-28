@@ -1138,7 +1138,7 @@ class _ProfileCardState extends State<_ProfileCard> {
                               ),
                       ),
                     // Sharing their screen in a call right now, with Watch when it's a call you can join.
-                    if ((isMe ? state.myStreaming : p.user.streaming) case final live?) ...[
+                    if ((isMe ? state.myStreaming : state.streamingOf(p.user)) case final live?) ...[
                       _box([
                         Row(
                           children: [
@@ -1164,7 +1164,7 @@ class _ProfileCardState extends State<_ProfileCard> {
                           children: [
                             Text('LIVE ON ${live.site.toUpperCase()}', style: _sectionStyle),
                             const SizedBox(width: 8),
-                            const LiveBadge(small: true),
+                            LiveBadge(small: true, color: streamColor(live.on)),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -1986,10 +1986,6 @@ String _forHowLong(DateTime start) {
   return minutes % 60 == 0 ? 'For $hours h' : 'For $hours h ${minutes % 60} min';
 }
 
-/// Twitch's and YouTube's own colours, for their streams.
-const _twitchColor = Color(0xFF9146FF);
-const _youtubeColor = Color(0xFFFF0033);
-
 /// A stream that's live on Twitch or YouTube: its title, the channel and (when the site says) for how long, with
 /// Watch, which opens it in the browser (or that site's app).
 class _LiveOutside extends StatelessWidget {
@@ -2001,7 +1997,7 @@ class _LiveOutside extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = live.on == 'twitch' ? _twitchColor : _youtubeColor;
+    final color = streamColor(live.on);
     final icon = live.on == 'twitch' ? Icons.live_tv_rounded : Icons.smart_display_rounded;
     final picture = live.picture;
     final under = [
@@ -2102,7 +2098,7 @@ class _Channel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = channel.on == 'twitch' ? _twitchColor : _youtubeColor;
+    final color = streamColor(channel.on);
     return Semantics(
       button: true,
       label: 'Open ${channel.name.isEmpty ? 'their channel' : channel.name} on ${channel.site}',

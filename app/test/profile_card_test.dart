@@ -861,6 +861,66 @@ void main() {
     state.dispose();
   });
 
+  testWidgets('live bubbles follow the DM roster and keep independent platform colours', (tester) async {
+    mockDevices(tester);
+    final me = User('me', 'me#0001');
+    final share = Streaming(DateTime.now(), callId: 'dm');
+    const twitch = LiveStream('twitch', 'https://www.twitch.tv/ari');
+    const youtube = LiveStream('youtube', 'https://www.youtube.com/@ari/live');
+    DmChat call(List<User> people) => DmChat(
+      id: 'dm', isGroup: false, title: friend.name, name: null, ownerId: me.id, isOwner: true,
+      members: [me, friend], channelId: 'c', unread: 0, inCall: people,
+    );
+    final state = AppState(await SharedPreferences.getInstance(), _Api())
+      ..user = me
+      ..dms = [call([me, friend])];
+    addTearDown(state.dispose);
+    Future<void> show(List<LiveStream> live) async {
+      state.friends = Friends([User(friend.id, friend.username, streaming: share, live: live)], [], []);
+      await tester.pumpWidget(AppScope(
+        state: state,
+        child: MaterialApp(theme: buildTheme(), home: Scaffold(body: StoryRow(state))),
+      ));
+    }
+
+    final ring = find.byKey(const ValueKey('story-ring'));
+    BoxDecoration border() => tester.widget<DecoratedBox>(
+      find.descendant(of: ring, matching: find.byType(DecoratedBox)),
+    ).decoration as BoxDecoration;
+    BoxDecoration badge() => tester.widget<Container>(
+      find.ancestor(of: find.text('LIVE'), matching: find.byType(Container)).first,
+    ).decoration as BoxDecoration;
+    void solid(Color color) {
+      expect(find.text('LIVE'), findsOneWidget);
+      expect((border().border as Border).top.color, color);
+      expect(badge().color, color);
+      expect(badge().gradient, isNull);
+    }
+
+    await show([]);
+    await tester.pump(const Duration(seconds: 1));
+    solid(const Color(0xFFFF2860));
+    // The friends response still claims a stream. Only the viewer remains in voice.
+    state.dms = [call([me])];
+    await show([]);
+    expect(find.text('LIVE'), findsNothing);
+    expect(find.text(friend.name), findsNothing);
+    await show([twitch]);
+    solid(const Color(0xFF9146FF));
+    await show([youtube, twitch]);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.descendant(of: ring, matching: find.byType(ShaderMask)), findsOneWidget);
+    final gradient = badge().gradient as LinearGradient;
+    expect(gradient.colors, const [Color(0xFF9146FF), Color(0xFFFF0033)]);
+    expect(gradient.stops!.first, lessThan(.5));
+    expect(gradient.stops!.last, greaterThan(.5));
+    await show([youtube]);
+    solid(const Color(0xFFFF0033));
+    await show([]);
+    expect(find.text('LIVE'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('watched stories stay in the row, greyed out after the unwatched ones, until a new one comes', (
     tester,
   ) async {

@@ -264,6 +264,8 @@ test('sharing your screen shows as streaming now, only to those who can get into
     (await api('GET', `/api/groups/${group.id}`, { token: host.token })).body.group.members.find(m => m.id === streamer.id).streaming;
   const inFriends = async () =>
     (await api('GET', '/api/friends', { token: friend.token })).body.friends.find(f => f.id === streamer.id).streaming;
+  const friendsMark = async () => (await api('GET', '/api/calls', { token: friend.token })).body.friends;
+  const before = await friendsMark();
   assert.equal(await card(host), undefined);
 
   const set = await api('PUT', '/api/me/streaming', { token: streamer.token, body: { room: room.id } });
@@ -277,6 +279,7 @@ test('sharing your screen shows as streaming now, only to those who can get into
   assert.deepEqual((await api('GET', '/api/me', { token: streamer.token })).body.user.streaming, where);
   assert.equal(await card(friend), undefined);
   assert.equal(await inFriends(), undefined);
+  assert.equal(await friendsMark(), before, 'a private room is not a change to this friend’s live bubbles');
   // Said again: the same start.
   await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal((await api('PUT', '/api/me/streaming', { token: streamer.token, body: { room: room.id } })).body.streaming.since, since);
@@ -325,6 +328,7 @@ test('a linked Twitch or YouTube channel shows to everyone while it’s live', a
   const card = async () => plain((await api('GET', `/api/users/${cool.id}`, { at, token: fan.token })).body.user.live);
   const onCard = async () => (await api('GET', `/api/users/${cool.id}`, { at, token: fan.token })).body.user.channels;
   const inFriends = async () => plain((await api('GET', '/api/friends', { at, token: fan.token })).body.friends.find(f => f.id === cool.id).live);
+  const friendsMark = async () => (await api('GET', '/api/calls', { at, token: fan.token })).body.friends;
   const until = async check => { for (let i = 0; i < 100 && !await check(); i++) await new Promise(r => setTimeout(r, 20)); };
 
   // Typed as a link or a name: kept tidy. Something that isn't a channel is refused.
@@ -357,15 +361,20 @@ test('a linked Twitch or YouTube channel shows to everyone while it’s live', a
   assert.deepEqual(await onCard(), shown);
 
   // Live on Twitch: everyone who sees her sees it, with the link; a title with swearing is left out.
+  const offline = await friendsMark();
   const since = Date.now() - 60e3;
   sites['twitch:coolstreamer'] = { live: true, url: 'https://www.twitch.tv/coolstreamer', title: 'Ranked grind', game: 'Critical Ops', since };
   await until(async () => (await card())?.length === 1);
   const twitch = { on: 'twitch', channel: 'coolstreamer', url: 'https://www.twitch.tv/coolstreamer', title: 'Ranked grind', game: 'Critical Ops', since };
   assert.deepEqual(await card(), [twitch]);
   assert.deepEqual(await inFriends(), [twitch]);
+  const twitchOnly = await friendsMark();
+  assert.notEqual(twitchOnly, offline);
   sites['youtube:@CoolStreamer'] = { live: true, url: 'https://www.youtube.com/watch?v=abcdefghijk', title: 'what the fuck is this' };
   await until(async () => (await card())?.length === 2);
   assert.deepEqual((await card())[1], { on: 'youtube', channel: '@CoolStreamer', url: 'https://www.youtube.com/watch?v=abcdefghijk' });
+  const both = await friendsMark();
+  assert.notEqual(both, twitchOnly);
   // Each comes with the stream's picture there, fetched through this server.
   const [onTwitch, onYoutube] = pictures.slice(-2).map(p => new URL(p, 'http://x').searchParams.get('u'));
   assert.match(onTwitch, /^https:\/\/static-cdn\.jtvnw\.net\/previews-ttv\/live_user_coolstreamer-440x248\.jpg\?t=\d+$/);
@@ -374,12 +383,15 @@ test('a linked Twitch or YouTube channel shows to everyone while it’s live', a
   // Not live any more: gone. A site that can't be read for a moment: what was known stays; for longer: gone too.
   sites['twitch:coolstreamer'] = { live: false };
   await until(async () => (await card())?.[0]?.on === 'youtube');
+  const youtubeOnly = await friendsMark();
+  assert.notEqual(youtubeOnly, both);
   sites['youtube:@CoolStreamer'] = null;
   const askedBefore = asked.filter(a => a.startsWith('youtube')).length;
   await until(() => asked.filter(a => a.startsWith('youtube')).length > askedBefore);
   assert.equal((await card())?.[0]?.on, 'youtube');
   await until(async () => await card() === undefined);
   assert.equal(await card(), undefined);
+  assert.notEqual(await friendsMark(), youtubeOnly);
   // Hidden while she shows as offline; unlinked: gone for good.
   sites['youtube:@CoolStreamer'] = { live: true, url: 'https://www.youtube.com/watch?v=abcdefghijk' };
   await api('PUT', '/api/me/status', { at, token: cool.token, body: { status: 'offline' } });

@@ -285,6 +285,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     // Presence fan-out only needs IDs. Include the viewer in their own DMs as before.
     presenceServers: db.prepare(`SELECT m.group_id AS id FROM members m JOIN groups g ON g.id = m.group_id
       WHERE m.user_id = ? AND g.kind = 'server'`),
+    friendIds: db.prepare('SELECT friend_id AS id FROM friends WHERE user_id = ?'),
     presencePeople: db.prepare(`SELECT friend_id AS id FROM friends WHERE user_id = @me
       UNION SELECT peer.user_id FROM members mine JOIN groups g ON g.id = mine.group_id
       JOIN members peer ON peer.group_id = mine.group_id WHERE mine.user_id = @me AND g.kind != 'server'`),
@@ -645,10 +646,9 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
   // while another of their devices keeps them online) lapses after STREAM_MS.
   const streams = new Map();
   const STREAM_MS = streamMs;
-  // Where [userId] is live, for [viewerId] to go and watch: only a call the viewer can get into (a server's voice room
+  // Where [live] is, for [viewerId] to go and watch: only a call the viewer can get into (a server's voice room
   // they see, a DM or group chat they're in). Null for anyone else: they aren't told about it at all.
-  const streamPlace = (userId, viewerId) => {
-    const live = streams.get(userId);
+  const streamPlace = (live, viewerId) => {
     if (!live || !viewerId) return null;
     if (live.chatId) return q.member.get(live.chatId, viewerId) ? { call: live.chatId } : null;
     const room = q.room.get(live.roomId);
@@ -661,7 +661,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
   const streamingOf = (userId, chosen, viewerId) => {
     const live = streams.get(userId);
     if (!live || now() - live.at > STREAM_MS || statusOf(userId, chosen) === 'offline') return null;
-    const place = streamPlace(userId, viewerId);
+    const place = streamPlace(live, viewerId);
     return place && { since: live.since, ...place };
   };
   // Streams outside Destinova: the Twitch and YouTube channels people linked (PUT /api/me/channels), and which are
@@ -882,11 +882,31 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
   // [viewerId]: who it's for (see withActivity).
   const withStatus = ({ status, ...member }, viewerId) => hidesFrom(member.id, viewerId) ? { ...member, status: 'offline' }
     : { ...member, status: statusOf(member.id, status), ...withCustomStatus(member.id), ...withActivity(member.id, status, viewerId) };
-  // Their servers show the change straight away (DM lists catch up at their next check, every few seconds).
-  // Friends and the people you have DMs with hear at once too (their friends and DM lists reload).
+  // Live bubbles above DMs come from the friends list, which isn't polled outside the Friends page.
+  // Remember only the visible sources so songs, games and stream heartbeats don't reload that list.
+  const announcedLive = new Map();
+  function markLiveFriends(userId) {
+    const before = announcedLive.get(userId);
+    if (!before && !streams.has(userId) && !linked.has(userId)) return;
+    const visible = statusOf(userId, q.userById.get(userId)?.status) !== 'offline';
+    const share = visible ? streams.get(userId) : null;
+    const sites = visible ? STREAM_SITES.filter(on => linked.get(userId)?.[on] && liveState.get(`${userId}:${on}`)?.live).join(' ') : '';
+    const sitesChanged = sites !== (before?.sites ?? '');
+    if (!sitesChanged && share?.roomId === before?.share?.roomId && share?.chatId === before?.share?.chatId) return;
+    if (share || sites) announcedLive.set(userId, { share, sites });
+    else announcedLive.delete(userId);
+
+    // Advance the friends mark before waking the same people for the DM change. A private
+    // share starting, moving or ending only affects friends who can see either location.
+    for (const { id } of q.friendIds.iterate(userId)) {
+      if (hidesFrom(userId, id)) continue;
+      if (sitesChanged || streamPlace(share, id) || streamPlace(before?.share, id)) userLives.entry(id).friends = userLives.next();
+    }
+  }
   // [renamed]: they also have another place in the member lists.
   const presenceChanged = (userId, { renamed = false } = {}) => {
     for (const g of q.presenceServers.all(userId)) groupChanged(g.id, { person: renamed ? null : userId });
+    markLiveFriends(userId);
     for (const { id } of q.presencePeople.all({ me: userId })) dmsChanged(null, id);
   };
   // The same for what only shows while they do: their app coming and going, and what they play, listen to and stream.
@@ -2530,6 +2550,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     handover.forget(req.user.id);
     activities.stop(req.user.id);
     streams.delete(req.user.id);
+    announcedLive.delete(req.user.id);
     linked.delete(req.user.id);
     await Promise.all([...ownedRooms.map(room => liveKit.removeAll(voiceRoom(room.id))),
       ...joinedRooms.map(room => liveKit.removeParticipant(voiceRoom(room.id), req.user.id)),
@@ -6150,10 +6171,13 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
   // Only the periodic sweep needs all calls. A device leaving checks just its own
   // chats, including any calls it started that may still be ringing on another device.
   async function checkCalls(chatIds = calls.keys(), outgoing = new Map()) {
+    // As with voicePushed, only clear reports from before the lookup. A hangup or the
+    // periodic check can be our only notice that a sharer left while others stayed.
+    const sharing = Map.groupBy([...streams].filter(([, s]) => s.chatId), ([, s]) => s.chatId);
     const pending = new Map();
     for (const id of chatIds) {
       const call = calls.get(id), ring = ringing.get(id);
-      if (ring ? outgoing.get(id) !== ring : !call) continue;
+      if (!sharing.has(id) && (ring ? outgoing.get(id) !== ring : !call)) continue;
       pending.set(id, { call, ring });
       liveKit.forget(callRoom(id));
     }
@@ -6162,7 +6186,8 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     for (const [id, { call, ring }] of pending) {
       const name = callRoom(id), ids = inCalls.get(name);
       if (!ids || liveKit.known?.(name) === false) continue;
-      if (ring && ringing.get(id) === ring && !ids.includes(ring.from.id)) stopRinging(id);
+      if (sharing.has(id)) streamsLeft(sharing.get(id), ids);
+      if (ring && outgoing.get(id) === ring && ringing.get(id) === ring && !ids.includes(ring.from.id)) stopRinging(id);
       if (!ids.length) endIfCurrent(id, call);
     }
   }

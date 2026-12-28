@@ -500,6 +500,10 @@ void main() {
         ('activity', {'kind': 'playing', 'name': 'Chess', 'since': 1700000000000}, 'Playing Chess'),
         ('activity', {'kind': 'playing', 'name': 'Go', 'since': 1700000000000}, 'Playing Go'),
         ('live', [{'on': 'twitch', 'url': 'https://www.twitch.tv/a', 'channel': 'a'}], 'Live on Twitch'),
+        ('live', [
+          {'on': 'youtube', 'url': 'https://www.youtube.com/@a/live'},
+          {'on': 'twitch', 'url': 'https://www.twitch.tv/a'},
+        ], 'Live on Twitch and YouTube'),
         ('streaming', {'since': 1700000000000}, 'Streaming Go'),
       ]) {
         expect(await rows(() => server.member('u3')[field] = value), 1, reason: shown);

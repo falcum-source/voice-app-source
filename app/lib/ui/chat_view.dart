@@ -272,8 +272,8 @@ class _ChannelTitle extends StatelessWidget {
             custom: custom,
             activity: other.activity,
             activityOf: other.id,
-            streaming: other.streaming != null,
-            live: other.live.firstOrNull,
+            streaming: state.streamingOf(other) != null,
+            live: other.live,
             listening: other.listening,
             person: other.username,
             streak: state.visibleStreak(dm),
@@ -290,7 +290,7 @@ class _ChannelTitle extends StatelessWidget {
   /// [activityOf]: whose it is (for the program's icon).
   /// [streaming]: they're sharing their screen right now in a call you can get into; shown before all of that
   /// ("Streaming Hollow Knight" when they're in a game, else "Streaming now").
-  /// [live]: a channel they linked is live ("Live on Twitch"), shown when they aren't streaming here.
+  /// [live]: channels they linked that are live, shown when they aren't streaming here.
   /// [listening]: what's on their linked Spotify ("Listening to Song"), shown when they're doing none of that.
   /// [onTap]: in a DM, opens the other person's card from their picture and name (like the Profile button beside it).
   Widget _row(
@@ -300,7 +300,7 @@ class _ChannelTitle extends StatelessWidget {
     Activity? activity,
     String? activityOf,
     bool streaming = false,
-    LiveStream? live,
+    List<LiveStream> live = const [],
     Listening? listening,
     String? person,
     int streak = 0,

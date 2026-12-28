@@ -44,7 +44,18 @@ async function setup(t) {
     const { user, token } = await api(null, 'signup', { username, email: username + '@example.com', password: 'password123' });
     return { ...user, token };
   }
-  return { api, server, voice, rooms, asked, signUp, directories: () => directories };
+  async function call(a, b) {
+    await api(a, 'friends', { username: b.username });
+    await api(b, 'friends/' + a.id + '/accept', {});
+    const { dm } = await api(a, 'dms', { userIds: [b.id] });
+    const name = 'call_' + dm.id;
+    rooms.set(name, [a.id]);
+    await api(a, 'dms/' + dm.id + '/call/joined', {});
+    rooms.set(name, [a.id, b.id]);
+    await api(b, 'dms/' + dm.id + '/call/joined', {});
+    return { ...dm, name };
+  }
+  return { api, server, voice, rooms, asked, signUp, call, directories: () => directories };
 }
 
 test('one directory read for simultaneous voice updates, with separate presence and private rooms', async t => {
@@ -94,19 +105,50 @@ test('one directory read for simultaneous voice updates, with separate presence 
   assert.equal(member(await api(owner, path), other).customStatus.text, 'Changed');
 });
 
+test('a DM hangup clears only the departed share and refreshes the friends list without a webhook', async t => {
+  const { api, rooms, asked, signUp, call } = await setup(t);
+  const a = await signUp('alice'), b = await signUp('ben');
+  const dm = await call(a, b);
+  const share = who => api(who, 'me/streaming', { call: dm.id }, 'PUT');
+  const marker = async () => (await api(b, 'calls')).friends;
+  const before = await marker();
+  await share(a);
+  const live = await marker();
+  assert.notEqual(live, before);
+  await share(a);
+  assert.equal(await marker(), live, 'a heartbeat does not refresh the list');
+  await share(b);
+  const leave = async who => api(who, 'dms/' + dm.id + '/call/left', { device: 'device-12345' });
+  rooms.set(dm.name, [b.id]);
+  asked.length = 0;
+  await leave(a);
+  assert.deepEqual(asked, [dm.name]);
+  assert.notEqual(await marker(), live);
+  assert.equal((await api(b, 'friends')).friends[0].streaming, undefined);
+  assert.equal((await api(a, 'friends')).friends[0].streaming.call, dm.id);
+  rooms.delete(dm.name);
+  await leave(b);
+  assert.equal((await api(a, 'friends')).friends[0].streaming, undefined);
+});
+
+test('a late DM roster cannot clear a share reported after the hangup', async t => {
+  const { api, voice, signUp, call } = await setup(t);
+  const a = await signUp('alice'), b = await signUp('ben');
+  const dm = await call(a, b);
+  await api(a, 'me/streaming', { call: dm.id }, 'PUT');
+  const reading = Promise.withResolvers(), answer = Promise.withResolvers();
+  voice.occupants = async () => { reading.resolve(); return answer.promise; };
+  const leaving = api(a, 'dms/' + dm.id + '/call/left', { device: 'device-12345' });
+  await Promise.race([reading.promise, leaving.then(() => assert.fail('hangup skipped the voice lookup'))]);
+  await api(a, 'me/streaming', {}, 'PUT');
+  await api(a, 'me/streaming', { call: dm.id }, 'PUT');
+  answer.resolve(new Map([[dm.name, [b.id]]]));
+  await leaving;
+  assert.equal((await api(b, 'friends')).friends[0].streaming.call, dm.id);
+});
+
 test('one voice event, hangup or device cleanup never polls unrelated calls', async t => {
-  const { api, voice, rooms, asked, signUp } = await setup(t);
-  async function call(a, b) {
-    await api(a, 'friends', { username: b.username });
-    await api(b, 'friends/' + a.id + '/accept', {});
-    const { dm } = await api(a, 'dms', { userIds: [b.id] });
-    const name = 'call_' + dm.id;
-    rooms.set(name, [a.id]);
-    await api(a, 'dms/' + dm.id + '/call/joined', {});
-    rooms.set(name, [a.id, b.id]);
-    await api(b, 'dms/' + dm.id + '/call/joined', {});
-    return { ...dm, name };
-  }
+  const { api, voice, rooms, asked, signUp, call } = await setup(t);
   const a = await signUp('alice'), b = await signUp('ben');
   const first = await call(a, b);
   const second = await call(await signUp('cam'), await signUp('dee'));

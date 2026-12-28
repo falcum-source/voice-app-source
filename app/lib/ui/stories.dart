@@ -14,6 +14,7 @@ import '../l10n/language.dart';
 import '../picked_files.dart';
 import '../state.dart';
 import 'custom_emoji.dart' show ServerAvatar;
+import 'custom_status.dart' show liveOnBoth, simulcastGradient, simulcastTint, streamColor;
 import 'media_to_send.dart';
 import 'profile_card.dart' show showProfile;
 import 'theme.dart';
@@ -240,6 +241,20 @@ class _StoryRowState extends State<StoryRow> {
     // picture itself ends 3 px inside the ring.
     const ring = 62.0, line = 2.5, picture = ring - 2 * (line + 3);
     final seenRing = Colors.white.withValues(alpha: .28);
+    Widget outline(Color color, bool dim, bool both) {
+      final border = DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: color, width: dim ? 1.5 : line),
+        ),
+        child: const SizedBox.expand(),
+      );
+      return IgnorePointer(
+        key: const ValueKey('story-ring'),
+        child: both ? simulcastTint(border) : border,
+      );
+    }
+
     Widget bubble(
       String label,
       Widget child,
@@ -247,6 +262,7 @@ class _StoryRowState extends State<StoryRow> {
       Key? key,
       Color? ringColor,
       bool live = false,
+      bool both = false,
       bool dim = false,
       VoidCallback? longPress,
       List<Widget> badges = const [],
@@ -267,24 +283,15 @@ class _StoryRowState extends State<StoryRow> {
                 clipBehavior: Clip.none,
                 children: [
                   child,
-                  if (ringColor != null)
-                    IgnorePointer(
-                      key: const ValueKey('story-ring'),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: ringColor, width: dim ? 1.5 : line),
-                        ),
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
+                  if (ringColor != null) outline(ringColor, dim, both),
                   if (live)
                     Positioned(
                       bottom: -4,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                         decoration: BoxDecoration(
-                          color: pink,
+                          color: both ? null : ringColor,
+                          gradient: both ? simulcastGradient : null,
                           borderRadius: BorderRadius.circular(5),
                           border: Border.all(color: panelColor.withValues(alpha: 1), width: 1.5),
                         ),
@@ -366,8 +373,16 @@ class _StoryRowState extends State<StoryRow> {
               badges: [plus],
             ),
             for (final f in state.friends.friends)
-              if (f.streaming != null || f.live.isNotEmpty)
-                bubble(f.name, face(f.username), () => showProfile(context, state, f), ringColor: pink, live: true),
+              if (f.live.isNotEmpty || state.streamingOf(f) != null)
+                bubble(
+                  f.name,
+                  face(f.username),
+                  () => showProfile(context, state, f),
+                  key: ValueKey('live-${f.id}'),
+                  ringColor: f.live.isEmpty ? pink : streamColor(f.live.first.on),
+                  live: true,
+                  both: liveOnBoth(f.live),
+                ),
             for (final (i, list) in authors.indexed)
               bubble(
                 list.first.serverId == null ? shownName(list.first.username) : list.first.username,

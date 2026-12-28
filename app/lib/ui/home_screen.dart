@@ -4519,7 +4519,7 @@ class _MembersViewState extends State<MembersView> {
   Widget _row(User m) {
     final custom = _customStatus(m);
     final shows = jsonEncode([
-      m.status, custom, m.activity, m.streaming, m.live, m.listening, //
+      m.status, custom, m.activity, state.streamingOf(m), m.live, m.listening, //
       if (_mayLack(m, custom)) state.rev,
     ]);
     final kept = _rows[m.id];
@@ -4551,7 +4551,7 @@ class _MembersViewState extends State<MembersView> {
   bool _fadesInParts(User m, CustomStatus? custom) {
     if (!_sharp || MembersView.wholeRows || nameFontOf(m.username) != null) return false;
     if (group.topRoleOf(m.id)?.color2 != null || group.iconRoleOf(m.id) != null) return false;
-    if (ActivityLine.has(m.activity, m.streaming != null, m.live.firstOrNull, m.listening)) return false;
+    if (ActivityLine.has(m.activity, state.streamingOf(m) != null, m.live, m.listening)) return false;
     final words = '${group.nameOf(m.username)}\n${custom?.label ?? ''}';
     return _apart.hasMatch(words) && !_touching.hasMatch(words) && !words.contains('<:');
   }
@@ -4736,6 +4736,7 @@ class _MemberTile extends StatelessWidget {
     final group = list.group;
     final compact = list.compact;
     final custom = list._customStatus(m);
+    final streaming = state.streamingOf(m) != null;
     Color seen(Color color) => faded ? color.withValues(alpha: _awayStrength) : color;
     final picture = Avatar(m.username, size: compact ? 30 : 36, status: m.status, statusRing: surfaceColor);
     return GestureDetector(
@@ -4779,11 +4780,11 @@ class _MemberTile extends StatelessWidget {
                 // a game, an app they added), as under their name in a DM; else their custom status.
                 subtitle: state.isBlocked(m.id)
                     ? Text('Blocked', style: TextStyle(color: seen(danger)))
-                    : ActivityLine.has(m.activity, m.streaming != null, m.live.firstOrNull, m.listening)
+                    : ActivityLine.has(m.activity, streaming, m.live, m.listening)
                     ? ActivityLine(
                         activity: m.activity,
-                        streaming: m.streaming != null,
-                        live: m.live.firstOrNull,
+                        streaming: streaming,
+                        live: m.live,
                         listening: m.listening,
                         userId: m.id,
                         api: state.api,
