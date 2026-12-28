@@ -47,9 +47,15 @@ test('sign-up needs the emailed code', async () => {
   assert.equal(shownName(done.body.user.username), 'newbie');
   assert.equal((await api('GET', '/api/me', { token: done.body.token })).body.user.email, 'new@example.com');
 
-  // The code can't be used twice, and the email is now taken.
+  // The code can't be used twice.
   assert.equal((await api('POST', '/api/signup/verify', { body: { email: 'new@example.com', code } })).status, 400);
-  assert.equal((await api('POST', '/api/signup', { body: { email: 'new@example.com', username: 'again', password: 'password123' } })).status, 409);
+  // Signing up again with a taken email must NOT reveal it exists: same 200 {verify:true} as a fresh sign-up, with an
+  // "already have an account" email to the real owner instead of a code, and no new pending/code is created.
+  const again = await api('POST', '/api/signup', { body: { email: 'new@example.com', username: 'again', password: 'password123' } });
+  assert.equal(again.status, 200);
+  assert.deepEqual(again.body, { verify: true, email: 'new@example.com' });
+  assert.match(outbox.at(-1).subject, /already have a Destinova account/i);
+  assert.doesNotMatch(outbox.at(-1).text, /\d{6}/);  // the "you already have an account" email carries no sign-up code
 });
 
 test('a code stops working after 5 wrong tries', async () => {
