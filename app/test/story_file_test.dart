@@ -46,7 +46,7 @@ class _Api extends Api {
   bool refuses = false;
 
   @override
-  Future<void> postStory(OutgoingPicture picture, {String? layers, bool official = false}) async {
+  Future<void> postStory(OutgoingPicture picture, {String? layers, bool official = false, String? serverId}) async {
     reached?.complete();
     await go?.future;
     final file = picture.file;

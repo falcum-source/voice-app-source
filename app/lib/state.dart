@@ -2684,7 +2684,8 @@ class AppState extends ChangeNotifier {
     final i = groups.indexWhere((s) => s.id == left.id);
     if (i >= 0 && groups[i].unread && left.channels.every((c) => c.unread == 0)) {
       final old = groups[i];
-      groups = [...groups]..[i] = GroupSummary(old.id, old.name, old.isOwner, voice: old.voice, icon: old.icon);
+      groups = [...groups]..[i] = GroupSummary(old.id, old.name, old.isOwner,
+          manageServer: old.manageServer, voice: old.voice, icon: old.icon);
     }
     // After the read the channel just sent (a moment's head start), the server's own answer.
     final telling = [for (final c in left.channels) ?_channelsLeft[c.id]?.telling];
@@ -3331,6 +3332,7 @@ class AppState extends ChangeNotifier {
           old.id,
           fresh.name,
           old.isOwner,
+          manageServer: old.manageServer,
           unread: old.unread,
           mentions: old.mentions,
           voice: old.voice,

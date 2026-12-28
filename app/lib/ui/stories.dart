@@ -13,6 +13,7 @@ import '../api.dart';
 import '../l10n/language.dart';
 import '../picked_files.dart';
 import '../state.dart';
+import 'custom_emoji.dart' show ServerAvatar;
 import 'media_to_send.dart';
 import 'profile_card.dart' show showProfile;
 import 'theme.dart';
@@ -34,7 +35,7 @@ bool get _storyCamera {
 enum _From { photo, film, library }
 
 /// The story row at the top of the DMs: your own bubble (your picture with a + to add a story, ringed once you have
-/// one; it asks: take a photo, film a video or choose one), friends who are live, then your friends' stories: the ones you haven't watched first with a
+/// one; it asks: take a photo, film a video or choose one), friends who are live, then friend and server stories: the ones you haven't watched first with a
 /// coloured ring, the watched ones after them with a grey ring, still there to watch again.
 class StoryRow extends StatefulWidget {
   const StoryRow(this.state, {super.key});
@@ -96,6 +97,7 @@ class _StoryRowState extends State<StoryRow> {
     if (busy) return;
     setState(() => busy = true);
     var video = from == _From.film;
+    GroupSummary? server;
     // What has to be let go of here in the end; in the editor it's the editor's.
     OutgoingPicture? ours;
     try {
@@ -114,6 +116,7 @@ class _StoryRowState extends State<StoryRow> {
             // The editor's camera button: another picture (or video) in place of the one being edited.
             retake: video && _storyCamera && _inCall ? null : (context) => _retake(context, video),
             canPostOfficial: state.api.owner,
+            servers: state.groups,
           ),
         ),
       );
@@ -122,11 +125,23 @@ class _StoryRowState extends State<StoryRow> {
       video = shared.video;
       // A video can take a while to upload; the + shows it's busy.
       if (shared.video) showMessage(context, context.l10n.storyVideoSharing);
-      await state.api.postStory(shared, layers: result.layers.isEmpty ? null : result.layers, official: result.official);
-      if (mounted) showMessage(context, result.official ? 'Shared as Destinova with everyone' : 'Story shared with friends');
+      server = result.server;
+      await state.api.postStory(shared, layers: result.layers.isEmpty ? null : result.layers,
+          official: result.official, serverId: server?.id);
+      if (!mounted || session != state.api.token) return;
+      if (server != null) {
+        showMessage(context, context.l10n.storySharedServer(server.name));
+      } else {
+        showMessage(context, result.official ? 'Shared as Destinova with everyone' : 'Story shared with friends');
+      }
       await state.loadDms().catchError((Object _) {});
     } catch (error) {
-      if (mounted) showMessage(context, error is ApiException ? error.message : video ? context.l10n.storyVideoFailed : 'Couldn’t share this picture.');
+      if (!mounted || session != state.api.token) return;
+      if (server != null && error is ApiException && (error.status == 403 || error.status == 404)) {
+        showMessage(context, context.l10n.storyServerUnavailable);
+      } else {
+        showMessage(context, error is ApiException ? error.message : video ? context.l10n.storyVideoFailed : 'Couldn’t share this picture.');
+      }
     } finally {
       ours?.discard();
       if (mounted) setState(() => busy = false);
@@ -355,14 +370,24 @@ class _StoryRowState extends State<StoryRow> {
                 bubble(f.name, face(f.username), () => showProfile(context, state, f), ringColor: pink, live: true),
             for (final (i, list) in authors.indexed)
               bubble(
-                shownName(list.first.username),
-                list.first.official
-                    ? ClipOval(child: Image(image: _logo, width: picture, height: picture))
-                    : face(list.first.username),
+                list.first.serverId == null ? shownName(list.first.username) : list.first.username,
+                _storyAvatar(state, list.first, bubbleSize: picture),
                 () => _watch(context, state, authors, i),
                 key: ValueKey('story-${list.first.author}'),
                 ringColor: i < fresh.length ? accent : seenRing,
                 dim: i >= fresh.length,
+                badges: [
+                  if (list.first.serverId != null)
+                    Positioned(
+                      right: -3,
+                      bottom: -3,
+                      child: CircleAvatar(
+                        radius: 11,
+                        backgroundColor: panelColor.withValues(alpha: 1),
+                        child: Icon(Icons.groups_rounded, size: 16, color: Colors.white, semanticLabel: context.l10n.server),
+                      ),
+                    ),
+                ],
               ),
           ],
         ),
@@ -373,6 +398,19 @@ class _StoryRowState extends State<StoryRow> {
 
 // Destinova's own picture, decoded at half its 1024 pixels (1 MB instead of 4). Much smaller would make its edges jagged.
 const _logo = ResizeImage(AssetImage('assets/icon/icon.png'), width: 512);
+
+Widget _storyAvatar(AppState state, Story story, {double? bubbleSize}) {
+  final id = story.serverId;
+  if (id != null) {
+    final server = state.groups.where((g) => g.id == id).firstOrNull;
+    return ServerAvatar(id, story.username, icon: server?.icon, size: bubbleSize == null ? 40 : bubbleSize + 4);
+  }
+  if (story.official) {
+    if (bubbleSize == null) return const CircleAvatar(backgroundImage: _logo);
+    return ClipOval(child: Image(image: _logo, width: bubbleSize, height: bubbleSize));
+  }
+  return Avatar(story.username, size: bubbleSize == null ? 36 : bubbleSize + 9);
+}
 
 /// Where the story row gets its pictures and videos; tests put their own in.
 @visibleForTesting
@@ -721,6 +759,13 @@ class _ViewerState extends State<_Viewer> with TickerProviderStateMixin {
       made = await storyVideoOpener(widget.state.api, story, wanted);
       if (!wanted()) return;
       if (made == null || made.value.duration <= Duration.zero) throw StateError('no video');
+      // A cached player can open without a request. The poster normally confirms membership.
+      // When there's no poster, check access before showing or playing a local copy.
+      if (story.serverId != null && await image == null) {
+        if (!wanted()) return;
+        await widget.state.api.checkStoryVideoAccess(story.id);
+      }
+      if (!wanted()) return;
       await made.setVolume(muted ? 0 : await VideoVolume.load());
       if (!wanted()) return;
       final ready = made;
@@ -888,7 +933,7 @@ class _ViewerState extends State<_Viewer> with TickerProviderStateMixin {
 
   Future<void> _actions() async {
     if (sheetOpen) return;
-    if (current.official && !own) {
+    if (!current.personal && !own) {
       _resume();
       return;
     }
@@ -1100,10 +1145,9 @@ class _ViewerState extends State<_Viewer> with TickerProviderStateMixin {
               ),
             ),
             ListTile(
-              leading: current.official
-                  ? const CircleAvatar(backgroundImage: _logo)
-                  : Avatar(current.username),
-              title: Text(current.username, style: const TextStyle(color: Colors.white)),
+              leading: _storyAvatar(widget.state, current),
+              title: Text(current.username, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+              subtitle: current.serverId == null ? null : Text(context.l10n.server, style: const TextStyle(color: Colors.white70)),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1161,7 +1205,7 @@ class _ViewerState extends State<_Viewer> with TickerProviderStateMixin {
                 ),
               ),
             ),
-            if (!current.official || own)
+            if (current.personal || own)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

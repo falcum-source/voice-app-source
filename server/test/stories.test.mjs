@@ -400,3 +400,124 @@ test('a story’s video gets a copy that plays everywhere, also after a restart'
   await until(() => store.small(late));
   assert.deepEqual(readdirSync(dir + '-stories').filter(name => name.endsWith('.part')), []);
 });
+
+test('server stories reach current members only, under the server name, independently of friendships', async () => {
+  const owner = await person('storyowner'), manager = await person('storymanager');
+  const member = await person('storymember'), friend = await person('storyfriend');
+  await befriend(manager, friend);
+  const { group } = (await api('POST', '/api/groups', { token: owner.token, body: { name: 'Night owls' } })).body;
+  const serverPath = '/api/groups/' + group.id;
+  const joinServer = who => api('POST', '/api/groups/join', { token: who.token, body: { code: group.inviteCode } });
+  await joinServer(manager);
+  const photo = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  const layers = Buffer.from(JSON.stringify([{ kind: 'text', text: 'Hi', x: .5, y: .5, scale: 1, angle: 0, style: 0, color: 0 }])).toString('base64url');
+  const post = (who, path = serverPath + '/stories') => fetch(base + path, {
+    method: 'POST', headers: { authorization: 'Bearer ' + who.token, 'content-type': 'image/gif', 'x-story-layers': layers }, body: photo,
+  });
+  const feed = async who => (await api('GET', '/api/dms', who)).body.stories;
+  assert.equal((await post(owner)).status, 403); // posting switch off for this account
+  for (const who of [owner, manager, friend]) {
+    db.prepare("INSERT INTO feature_flag_people VALUES ('server-stories', ?)").run(who.id);
+  }
+  assert.equal((await post(friend)).status, 404);
+  assert.equal((await post(manager)).status, 403);
+  const { dm } = (await api('POST', '/api/dms', { token: manager.token, body: { userIds: [friend.id] } })).body;
+  assert.equal((await post(manager, '/api/groups/' + dm.id + '/stories')).status, 404);
+  const role = (await api('POST', serverPath + '/roles', { token: owner.token,
+    body: { name: 'Manager', color: 1, permissions: ['manage_server'] } })).body.group.roles.at(-1);
+  const assign = roleIds => api('PUT', serverPath + '/members/' + manager.id + '/roles', { token: owner.token, body: { roleIds } });
+  await assign([role.id]);
+  const listed = async () => (await api('GET', '/api/groups', manager)).body.groups.find(g => g.id === group.id);
+  assert.equal((await listed()).manageServer, true);
+  const { id } = await (await post(manager)).json();
+  const personal = await (await post(manager, '/api/stories')).json();
+  const path = '/api/stories/' + id;
+  assert.deepEqual((await feed(friend)).map(s => s.id), [personal.id]);
+  assert.equal((await api('GET', path, friend)).status, 404);
+  assert.equal((await api('POST', path + '/view', friend)).status, 404);
+  const reply = await api('POST', '/api/channels/' + dm.channelId + '/messages', {
+    token: friend.token, body: { text: 'Story reply\nhello', storyId: id },
+  });
+  assert.equal(reply.body.message.storyId, undefined);
+  await joinServer(member); // no friendship or posting switch
+  for (const who of [owner, manager, member]) {
+    const story = (await feed(who)).find(s => s.id === id);
+    assert.deepEqual([story.serverId, story.author, story.username, story.mine],
+      [group.id, 'server:' + group.id, group.name, Number(who !== member)]);
+    assert.ok(Math.abs(story.expires - Date.now() - 86400000) < 10000);
+  }
+  assert.equal((await feed(member)).length, 1);
+  const image = await fetch(base + path, { headers: { authorization: 'Bearer ' + member.token } });
+  assert.equal(image.headers.get('x-story-layers'), layers);
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), photo);
+  assert.equal((await api('POST', path + '/view', member)).status, 200);
+  assert.equal((await feed(member))[0].seen, 1);
+  assert.equal((await feed(owner))[0].seen, 0);
+  assert.equal((await api('GET', path + '/viewers', member)).status, 404);
+  assert.equal((await api('DELETE', path, member)).status, 404);
+  assert.deepEqual((await api('GET', path + '/viewers', manager)).body.viewers, [member.username]);
+  await assign([]);
+  assert.ok(!(await listed()).manageServer);
+  assert.equal((await post(manager)).status, 403);
+  await api('POST', serverPath + '/leave', manager);
+  assert.equal((await api('GET', path + '/viewers', manager)).status, 404);
+  assert.equal((await api('DELETE', path, manager)).status, 404);
+  await api('POST', serverPath + '/leave', member);
+  assert.deepEqual(await feed(member), []);
+  assert.equal((await api('GET', path, member)).status, 404);
+  assert.equal((await api('DELETE', path, owner)).status, 200);
+  assert.equal(existsSync(join(mediaDir + '-server-stories', id)), false);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM server_story_views WHERE story = ?').get(id).n, 0);
+  const expiring = await (await post(owner)).json(), last = await (await post(owner)).json();
+  db.prepare('UPDATE server_stories SET expires = 0 WHERE id = ?').run(expiring.id);
+  assert.deepEqual((await feed(owner)).map(s => s.id), [last.id]);
+  await api('DELETE', serverPath, owner);
+  assert.deepEqual(await feed(owner), []);
+  const store = storyStore(db, mediaDir + '-server-stories', { server: true });
+  store.sweep();
+  for (const sid of [expiring.id, last.id]) assert.equal(existsSync(store.path(sid)), false);
+});
+
+test('a manager losing permission during moderation cannot finish publishing a server story', async t => {
+  const own = openDatabase(':memory:'), dir = join(root, 'changing');
+  t.after(() => own.close());
+  const at = await start(t, { db: own, mediaDir: dir, scanner: { enabled: true, check: async () => {
+    own.prepare("UPDATE roles SET permissions = '' WHERE name = 'Manager'").run();
+    return { verdict: 'ok' };
+  } } });
+  const owner = await person('changesowner', at), manager = await person('changesmanager', at);
+  const create = (path, body) => api('POST', path, { at, token: owner.token, body });
+  const { group } = (await create('/api/groups', { name: 'Events' })).body;
+  await api('POST', '/api/groups/join', { at, token: manager.token, body: { code: group.inviteCode } });
+  const path = '/api/groups/' + group.id;
+  const role = (await create(path + '/roles', { name: 'Manager', color: 1, permissions: ['manage_server'] })).body.group.roles.at(-1);
+  await api('PUT', path + '/members/' + manager.id + '/roles', { at, token: owner.token, body: { roleIds: [role.id] } });
+  own.prepare("INSERT INTO feature_flag_people VALUES ('server-stories', ?)").run(manager.id);
+  const response = await fetch(at + path + '/stories', { method: 'POST',
+    headers: { authorization: 'Bearer ' + manager.token, 'content-type': 'image/gif' },
+    body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64') });
+  assert.equal(response.status, 403);
+  assert.equal(own.prepare('SELECT permissions FROM roles WHERE id = ?').get(role.id).permissions, '');
+  assert.deepEqual(readdirSync(dir + '-server-stories'), []);
+});
+
+test('server video access, including an existing playback link, ends on removal', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+  const owner = await person('storystream'), member = await person('storywatch');
+  await befriend(owner, member);
+  const { group } = (await api('POST', '/api/groups', { token: owner.token, body: { name: 'Clips' } })).body;
+  await api('POST', '/api/groups/join', { token: member.token, body: { code: group.inviteCode } });
+  for (const who of [owner, member]) db.prepare("INSERT INTO feature_flag_people VALUES ('server-stories', ?)").run(who.id);
+  const path = '/api/groups/' + group.id + '/stories/videos';
+  assert.equal((await postVideo(member, clip(2), { path })).status, 403);
+  const { id } = await (await postVideo(owner, clip(2), { path })).json();
+  const story = (await api('GET', '/api/dms', member)).body.stories.find(s => s.id === id);
+  assert.deepEqual([story.video, story.serverId], [1, group.id]);
+  const read = suffix => fetch(base + '/api/stories/' + id + suffix, { headers: { authorization: 'Bearer ' + member.token } });
+  assert.equal((await read('')).headers.get('content-type'), 'image/jpeg');
+  assert.equal((await read('/video')).status, 200);
+  const { url } = await (await read('/stream')).json();
+  assert.equal((await fetch(base + url)).status, 200);
+  await api('DELETE', '/api/groups/' + group.id + '/members/' + member.id, owner);
+  for (const suffix of ['', '/video', '/stream']) assert.equal((await read(suffix)).status, 404);
+  assert.equal((await fetch(base + url)).status, 404);
+});

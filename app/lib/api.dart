@@ -1034,6 +1034,7 @@ class GroupSummary {
     this.id,
     this.name,
     this.isOwner, {
+    this.manageServer = false,
     this.unread = false,
     this.mentions = 0,
     this.tags = 0,
@@ -1051,6 +1052,8 @@ class GroupSummary {
   final String id;
   final String name;
   final bool isOwner;
+  final bool manageServer;
+  bool get canManageServer => isOwner || manageServer;
 
   /// The newest of [mentions]: who sent it (username, and the name they show) and its words, for the notification.
   final String? latestFrom;
@@ -1084,13 +1087,14 @@ class GroupSummary {
   /// Whether nothing at all differs between this and [other].
   bool sameAs(GroupSummary other) => listEquals(_told, other._told) && listEquals(voicePeople, other.voicePeople);
   List<Object?> get _told => [
-    id, name, isOwner, unread, mentions, tags, updates, voice, icon, //
+    id, name, isOwner, manageServer, unread, mentions, tags, updates, voice, icon, //
     latestFrom, latestFromName, latestText, latestChannel, latestChannelId, latestMessageId,
   ];
   factory GroupSummary.fromJson(Map<String, dynamic> json) => GroupSummary(
     json['id'] as String,
     json['name'] as String,
     json['isOwner'] == true,
+    manageServer: json['manageServer'] == true,
     unread: json['unread'] == true,
     mentions: (json['mentions'] as num?)?.toInt() ?? 0,
     tags: (json['tags'] as num?)?.toInt() ?? 0,
@@ -1109,6 +1113,7 @@ class GroupSummary {
     'id': id,
     'name': name,
     'isOwner': isOwner,
+    if (manageServer) 'manageServer': true,
     'unread': unread,
     'mentions': mentions,
     'tags': tags,
@@ -2778,6 +2783,7 @@ class VoicePass {
 class Story {
   Story(Map<String, dynamic> json)
       : id = json['id'] as String,
+        serverId = json['serverId'] as String?,
         author = json['author'] as String,
         username = json['username'] as String,
         expires = DateTime.fromMillisecondsSinceEpoch(json['expires'] as int),
@@ -2790,6 +2796,8 @@ class Story {
   /// A video, not a picture ([Api.storyImage] is then its first frame).
   final bool video;
   bool get official => author == 'destinova';
+  final String? serverId;
+  bool get personal => !official && serverId == null;
   final String id, author, username;
   final DateTime expires;
   final bool seen;
@@ -3301,7 +3309,8 @@ class Api {
     void Function() check, {
     required bool video,
   }) async {
-    final attachment = method == 'POST' && RegExp(r'/api/(channels/[^/]+/(pictures|videos|files|voice)|(destinova/)?stories/videos)$').hasMatch(uri.path);
+    final attachment = method == 'POST' &&
+        RegExp(r'/api/(channels/[^/]+/(pictures|videos|files|voice)|((destinova|groups/[^/]+)/)?stories/videos)$').hasMatch(uri.path);
     final size = file?.length ?? body?.length;
     if (size != null && headers.containsKey('authorization') &&
         ((cut && size > _piece) || (attachment && size >= 2 << 20))) {
@@ -3610,14 +3619,20 @@ class Api {
 
   String? _noVersions; // the server that turned out not to know avatarVersions
 
-  Future<void> postStory(OutgoingPicture picture, {String? layers, bool official = false}) =>
-      _bytes('POST', '/api/${official ? 'destinova/' : ''}stories${picture.video ? '/videos' : ''}',
-          body: picture.file == null ? picture.bytes : null, file: picture.file, type: picture.type, storyLayers: layers,
-          timeout: picture.video ? const Duration(minutes: 30) : const Duration(seconds: 30));
+  Future<void> postStory(OutgoingPicture picture, {String? layers, bool official = false, String? serverId}) {
+    assert(!official || serverId == null);
+    final target = serverId != null ? 'groups/$serverId/' : official ? 'destinova/' : '';
+    return _bytes('POST', '/api/${target}stories${picture.video ? '/videos' : ''}',
+        body: picture.file == null ? picture.bytes : null, file: picture.file, type: picture.type, storyLayers: layers,
+        timeout: picture.video ? const Duration(minutes: 30) : const Duration(seconds: 30));
+  }
   Future<Uint8List?> storyImage(String id, {void Function(String?)? readLayers}) =>
       _bytes('GET', '/api/stories/$id', readLayers: readLayers);
   /// A link that plays a story's video as it loads (see [videoLink]).
   Future<String?> storyVideoLink(String id) => _playLink('/api/stories/$id/stream');
+
+  /// Unlike a playback link, this check must also run on networks that use small downloads.
+  Future<void> checkStoryVideoAccess(String id) => _send('GET', '/api/stories/$id/stream');
 
   /// A story's whole video, where it can't be streamed.
   Future<Uint8List?> storyVideo(String id) =>

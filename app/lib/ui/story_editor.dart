@@ -10,10 +10,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
-import '../api.dart' show OutgoingPicture;
+import '../api.dart' show GroupSummary, OutgoingPicture;
+import '../features.dart';
 import '../l10n/language.dart';
 import '../video_poster.dart';
 import '../video_source.dart';
+import 'custom_emoji.dart' show ServerAvatar;
 import 'theme.dart';
 import 'unsaved_work.dart';
 import 'video_view.dart' show VideoVolume;
@@ -420,8 +422,9 @@ class _MoveLayerState extends State<_MoveLayer> {
 
 /// What the editor shares: the picture or video (a new one if it was retaken) and its elements, encoded (empty for none).
 class StoryDraft {
-  const StoryDraft(this.picture, this.layers, {this.official = false});
+  const StoryDraft(this.picture, this.layers, {this.official = false, this.server});
   final bool official;
+  final GroupSummary? server;
   final OutgoingPicture picture;
   final String layers;
 }
@@ -429,8 +432,9 @@ class StoryDraft {
 /// Makes a story out of a [picture] or a video: text, stickers and links on top, a preview, then share. Pops with a
 /// [StoryDraft], whose picture is then the caller's to let go of, or nothing when closed.
 class StoryEditor extends StatefulWidget {
-  const StoryEditor(this.picture, {super.key, this.username, this.retake, this.canPostOfficial = false});
+  const StoryEditor(this.picture, {super.key, this.username, this.retake, this.canPostOfficial = false, this.servers = const []});
   final bool canPostOfficial;
+  final List<GroupSummary> servers;
   final OutgoingPicture picture;
 
   /// Who is posting, for the small picture on the "Your story" button.
@@ -650,14 +654,54 @@ class _StoryEditorState extends State<StoryEditor> with UnsavedWork {
     if (mounted && confirmed == true) share(official: true);
   }
 
-  void share({bool official = false}) {
+  Future<void> shareServer(List<GroupSummary> servers) async {
+    final server = servers.length == 1
+        ? servers.single
+        : await showModalBottomSheet<GroupSummary>(
+            context: context,
+            showDragHandle: true,
+            useSafeArea: true,
+            builder: (context) => SafeArea(
+              top: false,
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  ListTile(title: Text(context.l10n.chooseServer, style: Theme.of(context).textTheme.titleMedium)),
+                  for (final group in servers)
+                    ListTile(
+                      leading: ServerAvatar(group.id, group.name, icon: group.icon),
+                      title: Text(group.name),
+                      onTap: () => Navigator.pop(context, group),
+                    ),
+                ],
+              ),
+            ),
+          );
+    if (!mounted || server == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        icon: ServerAvatar(server.id, server.name, icon: server.icon, size: 48),
+        title: Text(context.l10n.storyShareServerTitle(server.name)),
+        content: Text(context.l10n.storyServerAudience),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(context.l10n.storyShareMembers)),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) share(server: server);
+  }
+
+  void share({bool official = false, GroupSummary? server}) {
     final data = layers.isEmpty ? '' : StoryLayer.encode(layers);
     if (data.length > 6000) {
       showMessage(context, 'Shorten the text or remove an element before sharing.');
       return;
     }
     shared = true;
-    Navigator.pop(context, StoryDraft(picture, data, official: official));
+    Navigator.pop(context, StoryDraft(picture, data, official: official, server: server));
   }
 
   Future<void> _retake() async {
@@ -905,6 +949,7 @@ class _StoryEditorState extends State<StoryEditor> with UnsavedWork {
     );
 
     final me = widget.username;
+    final servers = widget.servers.where((server) => server.canManageServer).toList();
     final bottom = Padding(
       padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
       child: Row(
@@ -972,13 +1017,30 @@ class _StoryEditorState extends State<StoryEditor> with UnsavedWork {
                       child: AspectRatio(aspectRatio: 9 / 16, child: canvas),
                     ),
                   ),
-                  if (widget.canPostOfficial)
-                    TextButton.icon(
-                      onPressed: shareOfficial,
-                      style: TextButton.styleFrom(foregroundColor: Colors.white),
-                      icon: Image.asset('assets/icon/icon_rounded.png', width: 24, height: 24, cacheWidth: 512),
-                      label: const Text('Share as Destinova'),
-                    ),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    children: [
+                      if (servers.isNotEmpty)
+                        ValueListenableBuilder(
+                          valueListenable: Features.keys,
+                          builder: (context, _, _) => Features.on('server-stories')
+                              ? TextButton.icon(
+                                  onPressed: () => shareServer(servers),
+                                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                                  icon: const Icon(Icons.groups_rounded),
+                                  label: Text(context.l10n.storyShareServer),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      if (widget.canPostOfficial)
+                        TextButton.icon(
+                          onPressed: shareOfficial,
+                          style: TextButton.styleFrom(foregroundColor: Colors.white),
+                          icon: Image.asset('assets/icon/icon_rounded.png', width: 24, height: 24, cacheWidth: 512),
+                          label: const Text('Share as Destinova'),
+                        ),
+                    ],
+                  ),
                   bottom,
                 ],
               ),
