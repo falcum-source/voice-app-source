@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -390,7 +391,7 @@ class _ChatVideoState extends State<ChatVideo> with AutomaticKeepAliveClientMixi
     setState(() => _expanded = true);
     updateKeepAlive();
     try {
-      await _fullScreen(context, current, save: _save);
+      await showVideoFull(context, current, save: _save);
     } finally {
       if (mounted) {
         setState(() => _expanded = false);
@@ -639,6 +640,9 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
   bool volumeOpen = false; // the volume slider is out: on a small video the time makes room for it
   Timer? hide;
   bool scrubbing = false;
+  Duration? _skipTarget;
+  Timer? _hideSkip;
+  int? _skipHint;
   late final _chrome = ValueNotifier(player.value);
 
   // The scrubber follows fine-grained position updates. The other controls
@@ -678,6 +682,9 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
   void didUpdateWidget(ChatVideoPlayer old) {
     super.didUpdateWidget(old);
     if (old.player == player) return;
+    _skipTarget = null;
+    _hideSkip?.cancel();
+    _skipHint = null;
     old.player.removeListener(_changed);
     player.addListener(_changed);
     _keepScreenOn(player.value.isPlaying);
@@ -687,6 +694,7 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
   @override
   void dispose() {
     hide?.cancel();
+    _hideSkip?.cancel();
     player.removeListener(_changed);
     _keepScreenOn(false);
     _chrome.dispose();
@@ -721,6 +729,62 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
     _wake();
   }
 
+  void _scrub(bool active) {
+    _skipTarget = null;
+    scrubbing = active;
+    _wake();
+  }
+
+  Future<void> _skip(int seconds) async {
+    final value = player.value;
+    if (scrubbing || !value.isInitialized || value.hasError || value.duration <= Duration.zero) return;
+    // Another double tap can arrive before the decoder reports the new position.
+    final from = _skipTarget ?? value.position;
+    final target = from + Duration(seconds: seconds);
+    final position = Duration(microseconds: target.inMicroseconds.clamp(0, value.duration.inMicroseconds));
+    _wake();
+    if (position == from) return;
+    _skipTarget = position;
+    _hideSkip?.cancel();
+    setState(() => _skipHint = seconds);
+    _hideSkip = Timer(const Duration(milliseconds: 600), () => setState(() => _skipHint = null));
+    try {
+      await player.seekTo(position);
+    } catch (_) {
+      // As with the scrubber, a stream can stop being seekable.
+    } finally {
+      if (identical(_skipTarget, position)) _skipTarget = null;
+    }
+  }
+
+  // Only a completed pair of taps on the same side skips. The centre and mouse
+  // clicks keep their immediate single tap, and the controls sit above both sides.
+  Widget _skipSide(int seconds) => Expanded(
+    flex: 2,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      supportedDevices: const {PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus},
+      excludeFromSemantics: true,
+      onDoubleTap: () => _skip(seconds),
+      child: Center(
+        child: AnimatedSwitcher(
+          duration: Motion.time(context, 120),
+          child: _skipHint == seconds
+              ? Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                  child: Icon(
+                    seconds > 0 ? Icons.forward_10_rounded : Icons.replay_10_rounded,
+                    color: Colors.white,
+                    size: 32,
+                  ),
+                )
+              : null,
+        ),
+      ),
+    ),
+  );
+
   Widget _phoneBar(VideoPlayerValue value, bool shown, double width) {
     final full = widget.onFullScreen;
     final available = width - (full == null ? 0 : 48);
@@ -734,10 +798,7 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
           onPressed: _toggle,
         ),
       if (available >= 48)
-        Expanded(child: _Scrubber(player, shown: shown, onDrag: (active) {
-          scrubbing = active;
-          _wake();
-        }))
+        Expanded(child: _Scrubber(player, shown: shown, onDrag: _scrub))
       else
         const Spacer(),
       if (volume)
@@ -770,11 +831,19 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
           return Stack(
             children: [
               Positioned.fill(
+                child: Center(
+                  child: AspectRatio(aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9, child: surface),
+                ),
+              ),
+              Positioned.fill(
                 child: GestureDetector(
+                  key: ObjectKey(player),
                   behavior: HitTestBehavior.opaque,
                   onTap: isPhone && !shown ? _wake : _toggle,
-                  child: Center(
-                    child: AspectRatio(aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9, child: surface),
+                  child: Row(
+                    textDirection: TextDirection.ltr,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [_skipSide(-10), const Spacer(), _skipSide(10)],
                   ),
                 ),
               ),
@@ -827,16 +896,7 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
                                 onPressed: _toggle,
                               ),
                             if (bar.maxWidth >= 75)
-                              Expanded(
-                                child: _Scrubber(
-                                  player,
-                                  shown: shown,
-                                  onDrag: (active) {
-                                    scrubbing = active;
-                                    _wake();
-                                  },
-                                ),
-                              )
+                              Expanded(child: _Scrubber(player, shown: shown, onDrag: _scrub))
                             else
                               const Spacer(),
                             if (bar.maxWidth >= (volumeOpen ? 340 : 260))
@@ -1124,7 +1184,7 @@ class _ControlButton extends StatelessWidget {
 
 /// The same video, as big as fits, over everything. ✕ or tapping outside closes it (it keeps its place); the download
 /// button (or right-clicking it, or pressing and holding on a phone) saves it.
-Future<void> _fullScreen(
+Future<void> showVideoFull(
   BuildContext context,
   VideoPlayerController player, {
   required Future<void> Function(BuildContext) save,
@@ -1165,7 +1225,13 @@ Future<void> _fullScreen(
               child: GestureDetector(
                 onSecondaryTapUp: (d) => menu(context, d.globalPosition),
                 onLongPressStart: (d) => menu(context, d.globalPosition),
-                child: ClipRRect(borderRadius: BorderRadius.circular(14), child: ChatVideoPlayer(player, big: true)),
+                // The dialog is above the page's Material. Its volume slider needs one here too.
+                child: Material(
+                  type: MaterialType.transparency,
+                  borderRadius: BorderRadius.circular(14),
+                  clipBehavior: Clip.antiAlias,
+                  child: ChatVideoPlayer(player, big: true),
+                ),
               ),
             ),
           ),

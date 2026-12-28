@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:destinova/ui/video_view.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kDoubleTapTimeout;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,9 +18,11 @@ class _Controller extends VideoPlayerController {
     );
   }
   final seeks = <Duration>[];
+  Completer<void>? seeking;
   @override
   Future<void> seekTo(Duration position) async {
     seeks.add(position);
+    if (seeking != null) await seeking!.future;
     value = value.copyWith(position: position);
   }
 
@@ -54,17 +58,130 @@ void main() {
     expect(videoSizeOf(Uint8List(3)), isNull);
   });
 
-  Widget view(_Controller player, double width) => MaterialApp(
+  Widget view(_Controller player, double width, {VoidCallback? reply}) => MaterialApp(
     home: Material(
       child: Center(
         child: SizedBox(
           width: width,
           height: 190,
-          child: ChatVideoPlayer(player, onFullScreen: () {}),
+          child: GestureDetector(
+            onDoubleTap: reply,
+            child: ChatVideoPlayer(player, onFullScreen: () {}),
+          ),
         ),
       ),
     ),
   );
+
+  Future<void> doubleTap(WidgetTester tester, Offset at) async {
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  testWidgets('a playing clip takes side double taps before the message reply shortcut', (tester) async {
+    final player = _Controller();
+    addTearDown(player.dispose);
+    var replies = 0;
+    await tester.pumpWidget(view(player, 400, reply: () => replies++));
+    final video = tester.getRect(find.byType(ChatVideoPlayer));
+    // The displayed timestamp is only refreshed once a second.
+    player.value = player.value.copyWith(position: const Duration(milliseconds: 750));
+    await doubleTap(tester, video.centerRight - const Offset(50, 0));
+    expect(player.seeks, [const Duration(milliseconds: 10750)]);
+    expect(find.byIcon(Icons.forward_10_rounded), findsOneWidget);
+    expect(player.value.isPlaying, isTrue);
+    await doubleTap(tester, video.centerLeft + const Offset(50, 0));
+    expect(player.seeks.last, const Duration(milliseconds: 750));
+    expect(find.byIcon(Icons.replay_10_rounded), findsOneWidget);
+    await tester.pump(kDoubleTapTimeout);
+    expect(player.seeks, hasLength(2));
+    expect(player.value.isPlaying, isTrue);
+    expect(replies, 0);
+    await doubleTap(tester, video.center);
+    expect(replies, 1);
+    expect(player.seeks, hasLength(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('successive skips add up while the decoder is still seeking', (tester) async {
+    final player = _Controller()..seeking = Completer<void>();
+    addTearDown(player.dispose);
+    await tester.pumpWidget(view(player, 400));
+    final right = tester.getCenter(find.byType(ChatVideoPlayer)) + const Offset(130, 0);
+    await doubleTap(tester, right);
+    await doubleTap(tester, right);
+    player.seeking!.complete();
+    await tester.pump();
+    expect(player.value.position, const Duration(seconds: 20));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.forward_10_rounded), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('full-screen skips respect the ends, pause, controls and save menu', (tester) async {
+    final player = _Controller();
+    addTearDown(player.dispose);
+    var saves = 0;
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    unawaited(showVideoFull(tester.element(find.byType(Scaffold)), player, save: (_) async => saves++));
+    await tester.pumpAndSettle();
+    final video = tester.getRect(find.byType(ChatVideoPlayer));
+    final left = video.centerLeft + const Offset(48, 0);
+    final right = video.centerRight - const Offset(48, 0);
+    final bar = find.byKey(const ValueKey('video-position'));
+    await tester.pump(const Duration(seconds: 3));
+    expect(bar, findsNothing);
+    player.value = player.value.copyWith(position: const Duration(seconds: 4));
+    await doubleTap(tester, left);
+    expect(player.seeks, [Duration.zero]);
+    expect(player.value.isPlaying, isTrue);
+    expect(bar, findsOneWidget);
+
+    await tester.tapAt(video.center);
+    await tester.pump();
+    expect(player.value.isPlaying, isFalse);
+    player.value = player.value.copyWith(position: const Duration(seconds: 96));
+    await doubleTap(tester, right);
+    expect(player.seeks.last, player.value.duration);
+    await doubleTap(tester, left);
+    expect(player.seeks.last, const Duration(seconds: 90));
+    expect(player.value.isPlaying, isFalse);
+
+    await tester.longPressAt(right);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save video'));
+    await tester.pumpAndSettle();
+    expect(saves, 1);
+    expect(player.seeks, hasLength(3));
+    expect(player.value.isPlaying, isFalse);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatVideoPlayer), findsNothing);
+    expect(player.value.position, const Duration(seconds: 90));
+  }, variant: const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.iOS, TargetPlatform.android}));
+
+  testWidgets('single taps on the sides still reveal controls and toggle playback', (tester) async {
+    final player = _Controller();
+    addTearDown(player.dispose);
+    await tester.pumpWidget(view(player, 400));
+    final side = tester.getCenter(find.byType(ChatVideoPlayer)) + const Offset(140, 0);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.tapAt(side);
+    await tester.pump(kDoubleTapTimeout);
+    expect(find.byKey(const ValueKey('video-position')), findsOneWidget);
+    expect(player.value.isPlaying, isTrue);
+    await tester.tapAt(side);
+    await tester.pump(kDoubleTapTimeout);
+    expect(player.value.isPlaying, isFalse);
+    expect(player.seeks, isEmpty);
+    await tester.tapAt(side, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(player.value.isPlaying, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets(
     'a drag commits one seek and position ticks leave the video surface in place',
