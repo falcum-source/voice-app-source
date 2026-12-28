@@ -18,6 +18,7 @@ import '../audio_mode.dart';
 import '../avatars.dart' show Avatars;
 import '../banners.dart' show bannerAspect;
 import '../chat.dart' show ChannelChat;
+import '../features.dart';
 import '../incoming_links.dart';
 import '../main.dart';
 import '../perf_context.dart';
@@ -27,6 +28,7 @@ import '../voice.dart' show VoiceController, VoiceMember;
 import '../web_address.dart';
 import 'app_links.dart';
 import 'chat_view.dart';
+import 'creator_alerts.dart';
 import 'custom_emoji.dart' show FolderPicture, ServerAvatar;
 import 'custom_status.dart';
 import 'dialogs.dart';
@@ -3117,9 +3119,11 @@ Future<void> channelMenu(BuildContext context, AppState state, Group group, Text
   final choice = await showModalBottomSheet<String>(
     sheetAnimationStyle: sheetMotion(context),
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
     builder: (context) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: ListView(
+        shrinkWrap: true,
         children: [
           ListTile(
             leading: const Icon(Icons.edit_outlined),
@@ -3131,6 +3135,17 @@ Future<void> channelMenu(BuildContext context, AppState state, Group group, Text
             title: const Text('Who can see and write'),
             onTap: () => Navigator.pop(context, 'access'),
           ),
+          if (group.isOwner && (channel.kind == 'text' || channel.kind == 'announcement'))
+            ValueListenableBuilder(
+              valueListenable: Features.keys,
+              builder: (context, _, _) => Features.on('creator-alerts')
+                  ? ListTile(
+                      leading: const Icon(Icons.notifications_active_outlined),
+                      title: Text(context.l10n.creatorAlerts),
+                      onTap: () => Navigator.pop(context, 'creators'),
+                    )
+                  : const SizedBox.shrink(),
+            ),
           // Slow mode: not for the audit log (nobody writes in it) nor a tickets channel (tickets, not messages).
           if (channel.kind != 'audit' && channel.kind != 'tickets' && channel.kind != 'guess' && !channel.isCom)
             ListTile(
@@ -3162,7 +3177,10 @@ Future<void> channelMenu(BuildContext context, AppState state, Group group, Text
   );
   if (!context.mounted || choice == null) return;
   try {
-    if (choice == 'access') {
+    if (choice == 'creators') {
+      await showCreatorAlerts(context, state.api, channel);
+      return;
+    } else if (choice == 'access') {
       final access = await showAppDialog<(List<String>?, List<String>?)>(
         context: context,
         builder: (_) => _ChannelAccessDialog(group, channel),

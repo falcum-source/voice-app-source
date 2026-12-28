@@ -1472,6 +1472,33 @@ class TicketDetail {
   final bool mine;
 }
 
+typedef AlertTemplate = ({bool enabled, String message});
+
+class CreatorAlert {
+  const CreatorAlert({this.id, required this.platform, required this.source, required this.events, this.problem});
+
+  factory CreatorAlert.fromJson(Map<String, dynamic> json) => CreatorAlert(
+    id: json['id'] as String,
+    platform: json['platform'] as String,
+    source: json['source'] as String,
+    problem: json['problem'] as String?,
+    events: (json['events'] as Map<String, dynamic>).map(
+      (kind, field) => MapEntry(kind, (enabled: field['enabled'] == true, message: field['message'] as String)),
+    ),
+  );
+  final String? id;
+  final String platform;
+  final String source;
+  final String? problem;
+  final Map<String, AlertTemplate> events;
+
+  Map<String, dynamic> toJson() => {
+    'platform': platform,
+    'source': source,
+    'events': events.map((kind, field) => MapEntry(kind, {'enabled': field.enabled, 'message': field.message})),
+  };
+}
+
 class TextChannel {
   TextChannel(
     this.id,
@@ -5159,6 +5186,20 @@ class Api {
       _send('PATCH', '/api/channels/$channelId', {'slowMode': seconds});
   Future<void> setLinksOnly(String channelId, bool on) =>
       _send('PATCH', '/api/channels/$channelId', {'linksOnly': on});
+
+  List<CreatorAlert> _alerts(Map<String, dynamic> json) =>
+      [for (final item in json['alerts'] as List) CreatorAlert.fromJson(item as Map<String, dynamic>)];
+
+  Future<List<CreatorAlert>> creatorAlerts(String channelId) async =>
+      _alerts(await _send('GET', '/api/channels/$channelId/creator-alerts'));
+
+  Future<List<CreatorAlert>> saveCreatorAlert(String channelId, CreatorAlert alert) async {
+    final path = '/api/channels/$channelId/creator-alerts';
+    return _alerts(await _send(alert.id == null ? 'POST' : 'PUT', alert.id == null ? path : '$path/${alert.id}', alert.toJson()));
+  }
+
+  Future<List<CreatorAlert>> deleteCreatorAlert(String channelId, String id) async =>
+      _alerts(await _send('DELETE', '/api/channels/$channelId/creator-alerts/$id'));
 
   // ---------- Categories ----------
   Future<Group> addCategory(String groupId, String name) =>

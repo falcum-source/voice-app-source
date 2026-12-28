@@ -29,6 +29,7 @@ import { createTranslate } from './translate.mjs';
 import { createCom, comRoom } from './com.mjs';
 import { createCops } from './cops.mjs';
 import { channelUrl, createLiveChannels, twitchChannel, youtubeChannel } from './live-channels.mjs';
+import { creatorAlerts } from './creator-alerts.mjs';
 import { createSpotify } from './spotify.mjs';
 import { fetchRoleIcon, fetchTemplate, planImport, templateCode } from './discord-import.mjs';
 import { shopPage } from './shop-page.mjs';
@@ -49,7 +50,7 @@ import { createSizeAlerts } from './size-alerts.mjs';
 import { aloneWatch } from './alone.mjs';
 import { togetherWatch } from './together.mjs';
 import { createShop, createShopLaunch, BETA_FEATURE } from './shop.mjs';
-import { COM_FEATURE, createFeatures, FEATURES, SERVER_STORIES, STRIPE_CHECKOUT, SUPPORTER_SUBSCRIPTION } from './features.mjs';
+import { COM_FEATURE, CREATOR_ALERTS, createFeatures, FEATURES, SERVER_STORIES, STRIPE_CHECKOUT, SUPPORTER_SUBSCRIPTION } from './features.mjs';
 import { createReleases } from './releases.mjs';
 import { presenceNote } from './presence.mjs';
 import { createGrowth } from './growth.mjs';
@@ -1100,6 +1101,8 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     'DELETE /api/groups/:groupId/icon': manage, 'DELETE /api/groups/:groupId/banner': manage,
     'DELETE /api/groups/:groupId/levels': manage, 'PATCH /api/sounds/:soundId': manage, 'DELETE /api/sounds/:soundId': manage,
     'PUT /api/channels/:channelId/ticket-settings': manage, 'PUT /api/channels/:channelId/guess-settings': manage,
+    'POST /api/channels/:channelId/creator-alerts': manage, 'PUT /api/channels/:channelId/creator-alerts/:alertId': manage,
+    'DELETE /api/channels/:channelId/creator-alerts/:alertId': manage,
     'DELETE /api/groups/:groupId/bans/:userId': manage, 'PATCH /api/dms/:chatId': manage,
     'DELETE /api/groups/:groupId/members/:userId': moderate, 'POST /api/groups/:groupId/members/:userId/mute': moderate,
     'DELETE /api/groups/:groupId/members/:userId/mute': moderate, 'POST /api/groups/:groupId/members/:userId/disconnect': moderate,
@@ -6346,6 +6349,12 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
   chat.routes(app, { auth, route, sendLimit: limiter(messagesPer10s ?? 20, 10e3, req => req.user.id),
     pictureLimit: limiter(60, 600e3, req => req.user.id), raw: express.raw,
     adminAs: [limiter(120, 60e3, req => req.ip), adminAs] });
+  creatorAlerts({ app, auth, route, db, chat, now, transaction, fail, liveChannels, liveTickMs, liveCheckMs,
+    ownerFor: id => {
+      const user = q.userById.get(id);
+      if (!user || user.delete_at != null || moderation.suspension(user) || !features.on(user).includes(CREATOR_ALERTS)) return null;
+      return user;
+    } });
 
   // ---------- Link cards under messages (see links.mjs) ----------
   // The key that signs their pictures' addresses is kept, so the cards open apps already have still work after a

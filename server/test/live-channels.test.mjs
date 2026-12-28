@@ -118,3 +118,36 @@ test('Twitch with its API keys: many channels in one question, with the title, t
   assert.equal(without.twitchApi, false);
   assert.equal(await without.exists('twitch', 'cool'), null);
 });
+
+test('YouTube upload tabs use only the selected grid, excluding upcoming videos, live streams and suggested content', async () => {
+  const pageFor = (tab, items) => page('<script>var ytInitialData = ' + JSON.stringify({
+    metadata: { channelMetadataRenderer: { title: 'Cool' } },
+    contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { selected: true, title: tab,
+      content: { richGridRenderer: { contents: items.map(content => ({ richItemRenderer: { content } })) } } } }] } },
+    recommendations: [{ videoRenderer: { videoId: 'abcdefghijk' } }],
+  }) + ';</script>');
+  const videos = 'https://www.youtube.com/@cool/videos?hl=en';
+  const shorts = 'https://www.youtube.com/@cool/shorts?hl=en';
+  const live = withPages({
+    [videos]: pageFor('Videos', [
+      { videoRenderer: { videoId: '11111111111', title: { runs: [{ text: 'New' }, { text: ' video' }] } } },
+      { videoRenderer: { videoId: '22222222222', upcomingEventData: { startTime: '123' } } },
+      { videoRenderer: { videoId: '33333333333', thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { style: 'LIVE' } }] } },
+      { lockupViewModel: { contentId: '44444444444', metadata: { lockupMetadataViewModel: { title: { content: 'Another' } } } } },
+    ]),
+    [shorts]: pageFor('Shorts', [
+      { shortsLockupViewModel: { onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: '55555555555' } } },
+        overlayMetadata: { primaryText: { content: 'Quick one' } } } },
+    ]),
+  });
+  assert.deepEqual(await live.uploads('@cool', 'videos'), [
+    { id: '11111111111', title: 'New video', url: 'https://www.youtube.com/watch?v=11111111111' },
+    { id: '44444444444', title: 'Another', url: 'https://www.youtube.com/watch?v=44444444444' },
+  ]);
+  assert.deepEqual(await live.uploads('@cool', 'shorts'), [
+    { id: '55555555555', title: 'Quick one', url: 'https://www.youtube.com/shorts/55555555555' },
+  ]);
+  assert.deepEqual(await withPages({ [shorts]: pageFor('Home', []) }).uploads('@cool', 'shorts'), []);
+  assert.equal(await withPages({ [videos]: page('captcha') }).uploads('@cool', 'videos'), null);
+  assert.equal(await withPages({ [videos]: pageFor('Videos', [{ unknown: {} }]) }).uploads('@cool', 'videos'), null);
+});
