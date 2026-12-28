@@ -941,11 +941,12 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: app/build/windows
+          # The repository's name is in the key: CMake refuses a build folder kept from another path.
           # CMake and Flutter still rebuild. Avoid saving another ~195 MB
           # copy of the same native build tree on every Dart-only push.
           # v2: the tree has the SDK's and add-ons' folders written in it, so one from before they moved is no use.
-          key: windows-build-v2-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock') }}-${{ hashFiles('app/windows/runner/**', 'app/windows/*.txt', 'app/windows/flutter/*.txt', 'native/flutter_webrtc/**', '.github/*.ps1') }}
-          restore-keys: windows-build-v2-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock') }}-
+          key: windows-build-v2-${{ github.event.repository.name }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock') }}-${{ hashFiles('app/windows/runner/**', 'app/windows/*.txt', 'app/windows/flutter/*.txt', 'native/flutter_webrtc/**', '.github/*.ps1') }}
+          restore-keys: windows-build-v2-${{ github.event.repository.name }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock') }}-
       # Reuse the two final Rust outputs only on automatic TEST pushes.
       # A miss still benefits from the existing dependency cache. Release
       # and older-tag builds continue to run their own build-apps.sh.
@@ -1258,8 +1259,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: app/build/windows
-          key: windows-build-v2-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock') }}-${{ hashFiles('app/windows/runner/**', 'app/windows/*.txt', 'app/windows/flutter/*.txt', 'native/flutter_webrtc/**', '.github/*.ps1') }}
-          restore-keys: windows-build-v2-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock') }}-
+          key: windows-build-v2-${{ github.event.repository.name }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock') }}-${{ hashFiles('app/windows/runner/**', 'app/windows/*.txt', 'app/windows/flutter/*.txt', 'native/flutter_webrtc/**', '.github/*.ps1') }}
+          restore-keys: windows-build-v2-${{ github.event.repository.name }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock') }}-
       - name: Start with an empty app folder
         shell: pwsh
         run: |
