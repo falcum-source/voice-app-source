@@ -7,6 +7,7 @@ import 'package:destinova/guess.dart';
 import 'package:destinova/state.dart';
 import 'package:destinova/ui/guess_view.dart';
 import 'package:destinova/ui/theme.dart';
+import 'package:destinova/ui/video_view.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ class _Api extends Api {
   _Api() : super('http://test', token: 'me');
   int clips = 0;
   List<String> ranks = ['Iron', 'Bronze', 'Silver'];
+  Map<String, Object>? video;
   final posted = <(String, int)>[];
 
   /// The sizes of what was uploaded; with [uploading], once that's done.
@@ -57,6 +59,7 @@ class _Api extends Api {
           'number': n,
           'author': {'id': 'other', 'username': 'Ari#0001'},
           'createdAt': 0,
+          'video': ?video,
         },
     ],
   });
@@ -126,6 +129,40 @@ void main() {
       expect(find.text('Lock in Professional contender'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: '$width wide, text × $text');
       chat.dispose();
+    }
+  });
+
+  testWidgets('the clip grows with the window, and the rank picker stays in view under it', (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    final api = _Api()
+      ..clips = 2
+      ..ranks = ['Iron', 'Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Master', 'Spec Ops', 'Elite Ops']
+      ..video = {'id': 'v', 'type': 'video/mp4', 'width': 1280, 'height': 720};
+    final sizes = <Size>[];
+    for (final window in const [Size(390, 800), Size(1000, 800), Size(1350, 1390), Size(2200, 1300)]) {
+      tester.view.physicalSize = window;
+      final chat = _Chat();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(body: GuessView(_State(api), chat, key: UniqueKey())),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull, reason: '$window');
+      sizes.add(tester.getSize(find.byType(ChatVideo)));
+      if (window.width > 600) {
+        expect(tester.getBottomLeft(find.text('Skip for now')).dy, lessThan(window.height), reason: '$window');
+      }
+      await tester.pumpWidget(const SizedBox());
+      chat.dispose();
+    }
+    expect(sizes[2].width, greaterThan(1250));
+    expect(sizes[3].height, greaterThan(850));
+    for (final size in sizes) {
+      expect(size.width / size.height, closeTo(16 / 9, .02));
     }
   });
 
