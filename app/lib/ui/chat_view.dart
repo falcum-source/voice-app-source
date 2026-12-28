@@ -27,6 +27,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/language.dart';
 import '../desktop.dart';
 import '../api.dart';
+import '../audio_mode.dart' show isIOS, onPhone;
 import '../avatars.dart';
 import '../markdown.dart';
 import '../browser_pictures.dart';
@@ -64,6 +65,7 @@ import 'link_card.dart';
 import 'media_to_send.dart';
 import 'poll_view.dart';
 import 'mention_suggestions.dart';
+import 'message_keys.dart';
 import 'onboarding.dart' show showOnboarding;
 import 'message_search.dart' show showMessageSearch, isFindKey, DoubleTapReply;
 import 'report_dialog.dart';
@@ -106,8 +108,8 @@ BoxDecoration _bubbleDecoration({required bool mentionsMe, required bool mine, L
 
 const _spring = Cubic(.2, 1.25, .35, 1);
 
-/// A phone or tablet (also in a phone's browser): Enter makes a new line there instead of sending.
-bool get _touchDevice => defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+/// A phone or tablet (also in a phone's browser), even with a keyboard attached.
+bool get _touchDevice => onPhone;
 
 /// On a phone: the channel as its own page. Leaving it closes the channel.
 class ChatScreen extends StatefulWidget {
@@ -1191,13 +1193,9 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     });
   }
 
-  // With a keyboard (PC and website), a channel opens ready to type in. Not on phones, where it would pop the
-  // keyboard up over the messages.
-  static bool get _hasKeyboard =>
-      defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS;
-
   void _focusSoon() {
-    if (!_hasKeyboard) return;
+    // Opening a chat on a phone or tablet mustn't bring up the on-screen keyboard.
+    if (_touchDevice) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _onTop) focus.requestFocus();
     });
@@ -1222,21 +1220,22 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
         return true;
       }
     }
-    if (isFindKey(event) && _hasKeyboard && mounted && !_isTickets) {
-      // The search shortcut (Ctrl+F unless changed): the search (the newest chat on screen takes it).
+    if (supportsKeyboardShortcuts && isFindKey(event) && !_isTickets) {
+      // The newest chat on screen takes the search shortcut.
       if (_newest != this || !_onTop) return false;
       unawaited(showMessageSearch(context, widget.state, chat));
       return true;
     }
-    if (!_hasKeyboard || event is! KeyDownEvent || focus.hasFocus || !mounted || _isTickets || _savingEdit) return false;
+    if (!supportsKeyboardShortcuts || event is! KeyDownEvent || event.synthesized || focus.hasFocus || _isTickets || _savingEdit) {
+      return false;
+    }
+    if (_newest != this || !_onTop || _anotherTextBox || focus.context == null || !focus.canRequestFocus) return false;
     // The mute and deafen shortcuts mute and deafen; they don't start a message.
     if (context.getInheritedWidgetOfExactType<AppScope>()?.state.voice.isToggleShortcut(event) ?? false) return false;
     if (_isPaste(event)) {
-      // Ctrl+V with nothing else taking the keys: a copied picture goes into the message box.
-      if (_newest == this && _onTop && !_anotherTextBox) {
-        unawaited(_pasteClipboard());
-      }
-      return false;
+      // On iOS the box may not have focus yet when Command+V arrives.
+      unawaited(_pasteClipboard(insertText: isIOS));
+      return isIOS;
     }
     final character = event.character;
     if (character == null || character.isEmpty || character.codeUnitAt(0) < 32 || character.codeUnitAt(0) == 127) {
@@ -1244,13 +1243,21 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
     final keys = HardwareKeyboard.instance;
     if (keys.isControlPressed || keys.isAltPressed || keys.isMetaPressed) return false;
-    if (!_onTop || focus.context == null) return false;
-    if (_anotherTextBox) return false;
+    return _typeIntoBox(character);
+  }
+
+  bool _typeIntoBox(String text) {
+    final field = focus.context?.findAncestorStateOfType<EditableTextState>();
+    if (field == null) return false;
     focus.requestFocus();
     final at = input.selection.isValid ? input.selection : TextSelection.collapsed(offset: input.text.length);
-    input.value = TextEditingValue(
-      text: input.text.replaceRange(at.start, at.end, character),
-      selection: TextSelection.collapsed(offset: at.start + character.length),
+    // Use the field's formatters and onChanged, just as for subsequent typing.
+    field.userUpdateTextEditingValue(
+      TextEditingValue(
+        text: input.text.replaceRange(at.start, at.end, text),
+        selection: TextSelection.collapsed(offset: at.start + text.length),
+      ),
+      SelectionChangedCause.keyboard,
     );
     return true;
   }
@@ -1305,7 +1312,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     // Kept as the keyboard comes up, or once it rests at another height (its suggestions went, the phone was turned).
     // Not while it moves: it passes through every smaller height on its way down.
     _keyboardRests?.cancel();
-    if (inset > 150) {
+    if (inset > keyboardBarLimit) {
       PanelSlot.keyboardComes = true;
       if (inset > _keyboardHeight) _keyboardHeight = inset;
       _keyboardRests = Timer(const Duration(milliseconds: 200), () {
@@ -1459,7 +1466,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     // While a word is still being composed (Japanese, Chinese, Korean), the keys are the keyboard's own, as in the
     // search: browsers send them here too, and the Enter that puts the word in sent the message.
     final composing = input.value.composing;
-    if (!_touchDevice && composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
+    if (supportsKeyboardShortcuts && composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     final key = event.logicalKey;
     // While @, # or : suggestions show: up and down pick one, Enter or Tab puts it in, Escape hides them.
     if (suggestions.isNotEmpty) {
@@ -1495,8 +1502,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       _cancelCompose();
       return KeyEventResult.handled;
     }
-    final enter = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter;
-    if (enter && !_touchDevice && !HardwareKeyboard.instance.isShiftPressed) {
+    if (sendsMessage(context, event, input.value)) {
       unawaited(_submit());
       return KeyEventResult.handled;
     }
@@ -2001,7 +2007,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   /// Ctrl+V in the apps: a copied picture, or copied picture files (on a computer), are added to the message. Copied
   /// words win: they paste into the message box as always (copying from Word puts a picture on the clipboard too).
   /// The website gets its pastes from the browser instead (see browser_pictures.dart).
-  Future<void> _pasteClipboard() async {
+  Future<void> _pasteClipboard({bool insertText = false}) async {
     if (kIsWeb) return;
     final target = chat;
     bool current() => mounted && chat == target && _newest == this;
@@ -2023,7 +2029,12 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
         return;
       }
       final words = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
-      if (!current() || words.trim().isNotEmpty) return;
+      if (!current()) return;
+      if (words.trim().isNotEmpty) {
+        // With the field already focused Flutter handles text paste itself.
+        if (insertText && _onTop && !_anotherTextBox && !_savingEdit && focus.canRequestFocus) _typeIntoBox(words);
+        return;
+      }
       final image = await Pasteboard.image;
       if (current() && image != null && image.isNotEmpty) await _addPictures([() => bytesToSend(image)], 0);
     } catch (_) {
@@ -2925,7 +2936,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           child: Row(
             children: [
               IconButton(
-                tooltip: _hasKeyboard ? 'Stop selecting (Esc)' : 'Stop selecting',
+                tooltip: supportsKeyboardShortcuts ? 'Stop selecting (Esc)' : 'Stop selecting',
                 icon: const Icon(Icons.close),
                 onPressed: _pickBusy ? null : _clearLit,
               ),

@@ -46,6 +46,9 @@ family chat:
 - **Typing:** "ana is typing" with bouncing dots. In a server, a new message just puts a dot beside its channel (and on the server); only messages that @mention you or reply to you get a red count. DMs and group chats count every new message.
 - **Replies, editing, deleting** for everyone (your own; owners can delete anyone's) or only for you. Blocked people's
   messages are hidden.
+- **External keyboards on iPhone and iPad** let you start typing in a chat without tapping the message box.
+  Return sends, Shift+Return adds a line, and Cmd+V pastes. With the on-screen keyboard open, use Cmd+Return to send.
+  Cmd+F opens search. You can change that shortcut and set mute and deafen keys in **Settings → Shortcuts**.
 - **Pictures:** the + beside the message box sends up to 10 at a time (the words go with the first). They can also be
   pasted (Ctrl+V a copied picture, or picture files copied in Explorer) or dragged onto the chat, and on Android a
   keyboard's picture or GIF goes in too. Copied words still paste as words. Big photos are made smaller first; GIFs

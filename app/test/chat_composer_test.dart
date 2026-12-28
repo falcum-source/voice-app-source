@@ -8,6 +8,7 @@ import 'package:destinova/graphics_cache.dart';
 import 'package:destinova/main.dart';
 import 'package:destinova/state.dart';
 import 'package:destinova/ui/chat_view.dart';
+import 'package:destinova/ui/message_search.dart' show SearchShortcut;
 import 'package:destinova/ui/phone_chat_box.dart';
 import 'package:destinova/ui/theme.dart';
 import 'package:flutter/gestures.dart';
@@ -254,6 +255,7 @@ void main() {
     String name,
     Future<void> Function(WidgetTester, _Chat) test, {
     bool phone = false,
+    TargetPlatformVariant? platforms,
     Map<String, Object> initial = const {},
   }) {
     testWidgets(name, (tester) async {
@@ -287,7 +289,7 @@ void main() {
         ChatCache.prefs = null;
         await tester.pump(const Duration(seconds: 4));
       }
-    }, variant: phone ? phones : TargetPlatformVariant.only(TargetPlatform.windows));
+    }, variant: platforms ?? (phone ? phones : TargetPlatformVariant.only(TargetPlatform.windows)));
   }
 
   check('the Critical Ops switch enables sharing a crosshair without posting the command', (tester, view) async {
@@ -1047,7 +1049,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(view.api.sent.single.$2, 'にほん');
-  });
+  }, platforms: const TargetPlatformVariant({TargetPlatform.windows, TargetPlatform.iOS}));
 
   check('words too long for the server stay in the box', (tester, view) async {
     final words = '${'a' * 1000}${'😀' * 900}'; // 1900 as the box counts, 2800 as the server does
@@ -1143,6 +1145,68 @@ void main() {
     expect(view.api.sent, hasLength(1));
     expect(view.input, isEmpty);
   }, phone: true);
+
+  final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+  check('iOS hardware typing focuses chat on the first key and Return sends', (tester, view) async {
+    final focus = tester.widget<TextField>(view.field).focusNode!;
+    expect(focus.hasFocus, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH, character: 'H');
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    expect(view.input, 'H');
+
+    // The shortcut bar can be on screen under the field even with a keyboard attached.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 54);
+    await tester.enterText(view.field, 'Hello');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(view.api.sent, isEmpty);
+    await tester.enterText(view.field, 'Hello\nthere');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(view.api.sent.single.$2, 'Hello\nthere');
+    expect(view.input, isEmpty);
+  }, platforms: ios);
+
+  check('iOS Command+F searches the open chat without typing into its draft', (tester, view) async {
+    // Other variants in this file start the search controller with the Windows default.
+    final previous = SearchShortcut.key.value;
+    SearchShortcut.key.value = SearchShortcut.standard;
+    addTearDown(() => SearchShortcut.key.value = previous);
+    await tester.enterText(view.field, 'Draft');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    final search = find.byWidgetPredicate((w) => w is TextField && w.textInputAction == TextInputAction.search);
+    expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH, character: 'h');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(view.input, 'Draft');
+    await SearchShortcut.set(null);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    expect(search, findsNothing);
+  }, platforms: ios);
+
+  check('iOS Command+V pastes once before the composer has focus', (tester, view) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': 'Pasted'};
+      return null;
+    });
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+    expect(view.input, 'Pasted');
+    expect(tester.widget<TextField>(view.field).focusNode!.hasFocus, isTrue);
+  }, platforms: ios);
 
   check('phone keyboards insert a newline and send only on an explicit tap', (tester, view) async {
     tester.view.viewInsets = const FakeViewPadding(bottom: 252);

@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../audio_mode.dart' show isIOS;
 import '../chat.dart';
 import '../e2ee.dart';
 import '../graphics_cache.dart' show LargeBlur;
@@ -172,10 +173,9 @@ class SearchResults {
   }
 }
 
-/// The search's shortcut (Settings → Shortcuts): Ctrl+F unless changed, none once removed. It works while the app
-/// is in front (Flutter's key id, with Ctrl 1, Shift 2, Alt 4 held); on a Mac, Cmd counts as Ctrl.
+/// The search shortcut works while the app is in front. Removing it disables the default as well.
 class SearchShortcut {
-  static final standard = ToggleKey(LogicalKeyboardKey.keyF.keyId, ToggleKey.ctrl, 'F');
+  static ToggleKey get standard => ToggleKey(LogicalKeyboardKey.keyF.keyId, isIOS ? ToggleKey.command : ToggleKey.ctrl, 'F');
   static final key = ValueNotifier<ToggleKey?>(standard);
   static bool _loaded = false;
 
@@ -185,7 +185,7 @@ class SearchShortcut {
     try {
       final prefs = await SharedPreferences.getInstance();
       final code = prefs.getInt('searchKey');
-      if (code == null) return; // never changed: Ctrl+F
+      if (code == null) return; // never changed
       key.value = code == 0
           ? null
           : ToggleKey(code, prefs.getInt('searchKeyMods') ?? 0, prefs.getString('searchKeyName') ?? 'Key $code');
@@ -228,16 +228,15 @@ class DoubleTapReply {
   }
 }
 
-/// The search's shortcut ([SearchShortcut], Ctrl+F unless changed) was pressed.
+/// The search shortcut ([SearchShortcut], Cmd+F on iOS or Ctrl+F by default) was pressed.
 bool isFindKey(KeyEvent event) {
   final key = SearchShortcut.key.value;
-  if (key == null || event is! KeyDownEvent || event.logicalKey.keyId != key.code) return false;
-  final keys = HardwareKeyboard.instance;
-  final mods =
-      (keys.isControlPressed || keys.isMetaPressed ? ToggleKey.ctrl : 0) |
-      (keys.isShiftPressed ? ToggleKey.shift : 0) |
-      (keys.isAltPressed ? ToggleKey.alt : 0);
-  return mods == key.mods;
+  if (key == null || event is! KeyDownEvent || event.synthesized || event.logicalKey.keyId != key.code) return false;
+  var mods = ToggleKey.heldModifiers;
+  if (!isIOS && HardwareKeyboard.instance.isMetaPressed) mods |= ToggleKey.ctrl;
+  if (mods == key.mods) return true;
+  // Keep Ctrl+F working on a PC keyboard connected to an iPad with the default shortcut.
+  return isIOS && key.code == LogicalKeyboardKey.keyF.keyId && key.mods == ToggleKey.command && mods == ToggleKey.ctrl;
 }
 
 /// Two thumbs, one on each side of the screen, dragged down together on Android or an iPhone/iPad: the search, as

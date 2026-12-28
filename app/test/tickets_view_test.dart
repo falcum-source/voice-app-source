@@ -7,6 +7,7 @@ import 'package:destinova/state.dart';
 import 'package:destinova/ui/theme.dart';
 import 'package:destinova/ui/ticket_pictures.dart';
 import 'package:destinova/ui/tickets_view.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -108,6 +109,31 @@ void main() {
     expect(find.text('It’s broken'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('iOS ticket replies use Return on an external keyboard and Cmd+Return with the keyboard up', (tester) async {
+    final state = _State();
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: TicketScreen(state, 't')));
+    await tester.pump();
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'First');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(state.api.sent.single.$1, 'First');
+
+    tester.view.viewInsets = FakeViewPadding(bottom: 220 * tester.view.devicePixelRatio);
+    await tester.enterText(field, 'Second');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(state.api.sent, hasLength(1));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+    expect(state.api.sent.last.$1, 'Second');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 8));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('what’s written and added while a reply is sent stays for the next one', (tester) async {
     final state = _State();

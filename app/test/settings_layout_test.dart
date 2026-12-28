@@ -9,6 +9,7 @@ import 'package:destinova/main.dart';
 import 'package:destinova/state.dart';
 import 'package:destinova/ui/card_styles.dart';
 import 'package:destinova/ui/font_choices.dart';
+import 'package:destinova/ui/message_search.dart' show SearchShortcut;
 import 'package:destinova/ui/notification_settings.dart';
 import 'package:destinova/ui/performance_view.dart';
 import 'package:destinova/ui/settings_screen.dart';
@@ -658,6 +659,58 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 5));
   }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('iOS shortcuts record Command separately and can be cancelled by touch', (tester) async {
+    final state = await _state(tester);
+    final voice = state.voice;
+    final previous = SearchShortcut.key.value;
+    SearchShortcut.key.value = SearchShortcut.standard;
+    addTearDown(() => SearchShortcut.key.value = previous);
+    addTearDown(tester.view.reset);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(375, 812);
+    await tester.pumpWidget(
+      AppScope(
+        state: state,
+        child: MaterialApp(theme: buildTheme(), home: const ShortcutSettings()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Cmd+F'), findsOneWidget);
+    await tester.tap(find.text('Set a key').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(voice.pickingKey, isFalse);
+    expect(voice.muteKey, isNull);
+
+    Future<void> commandM() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+    }
+
+    final on = voice.micOn;
+    await tester.tap(find.text('Set a key').first);
+    await tester.pumpAndSettle();
+    await commandM();
+    expect(find.text('Cmd+Shift+M'), findsOneWidget);
+    expect(state.prefs.getInt('muteKeyMods'), voice.muteKey!.mods);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(voice.micOn, on);
+    await commandM();
+    expect(voice.micOn, !on);
+    await voice.setToggleKey(deafen: false);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 3));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   const pages = [
     SettingsScreen(),

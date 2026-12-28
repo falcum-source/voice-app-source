@@ -772,18 +772,32 @@ class TalkKey {
 }
 
 /// A mute or deafen shortcut: a key (in the Windows app a Windows key code, which can be a mouse button; elsewhere
-/// Flutter's key id) with the modifiers held with it: Ctrl 1, Shift 2, Alt 4.
+/// Flutter's key id) with the modifiers held with it: Ctrl 1, Shift 2, Alt 4, Command 8 (iOS only).
 class ToggleKey {
   const ToggleKey(this.code, this.mods, this.name);
   final int code;
   final int mods;
   final String name;
 
-  static const ctrl = 1, shift = 2, alt = 4;
+  static const ctrl = 1, shift = 2, alt = 4, command = 8;
+
+  /// Recording and matching must agree, especially for Command, so Cmd+M never binds a bare M.
+  static int get heldModifiers {
+    final keys = HardwareKeyboard.instance;
+    return (keys.isControlPressed ? ctrl : 0) |
+        (keys.isShiftPressed ? shift : 0) |
+        (keys.isAltPressed ? alt : 0) |
+        (isIOS && keys.isMetaPressed ? command : 0);
+  }
 
   /// "Ctrl+Shift+M".
-  String get label =>
-      [if (mods & ctrl != 0) 'Ctrl', if (mods & shift != 0) 'Shift', if (mods & alt != 0) 'Alt', name].join('+');
+  String get label => [
+    if (mods & command != 0) 'Cmd',
+    if (mods & ctrl != 0) 'Ctrl',
+    if (mods & shift != 0) 'Shift',
+    if (mods & alt != 0) isIOS ? 'Option' : 'Alt',
+    name,
+  ].join('+');
 
   /// For the Windows app's keyboard hook.
   int get packed => code | mods << 16;
@@ -1089,11 +1103,7 @@ class VoiceController extends ChangeNotifier {
   /// after it would count as typing there instead of muting or unmuting.
   bool isToggleShortcut(KeyEvent event) {
     if (muteKey == null && deafenKey == null) return false;
-    final keyboard = HardwareKeyboard.instance;
-    final mods =
-        (keyboard.isControlPressed ? ToggleKey.ctrl : 0) |
-        (keyboard.isShiftPressed ? ToggleKey.shift : 0) |
-        (keyboard.isAltPressed ? ToggleKey.alt : 0);
+    final mods = ToggleKey.heldModifiers;
     // The Windows app keeps Windows key codes; elsewhere Flutter's key ids.
     final code = Desktop.available ? _windowsKeyCode(event.logicalKey) : event.logicalKey.keyId;
     if (code == null) return false;
@@ -1250,12 +1260,8 @@ class VoiceController extends ChangeNotifier {
   }
 
   bool _onKey(KeyEvent event) {
-    if (event is KeyDownEvent && !pickingKey) {
-      final keyboard = HardwareKeyboard.instance;
-      final mods =
-          (keyboard.isControlPressed ? ToggleKey.ctrl : 0) |
-          (keyboard.isShiftPressed ? ToggleKey.shift : 0) |
-          (keyboard.isAltPressed ? ToggleKey.alt : 0);
+    if (event is KeyDownEvent && !event.synthesized && !pickingKey) {
+      final mods = ToggleKey.heldModifiers;
       for (final (i, toggle) in [muteKey, deafenKey].indexed) {
         if (toggle != null && toggle.code == event.logicalKey.keyId && toggle.mods == mods) {
           unawaited(_toggleKeyPressed(i));

@@ -45,6 +45,7 @@ import 'moderation_view.dart';
 import 'my_emojis.dart';
 import 'picture_framer.dart';
 import 'mic_sound_settings.dart';
+import 'message_keys.dart';
 import 'notification_settings.dart';
 import 'performance_view.dart';
 import 'phone_audio_sheet.dart';
@@ -544,7 +545,7 @@ class AccountSettings extends StatelessWidget {
   }
 }
 
-/// Mute, deafen and search shortcuts (not on phones), and double tap to reply.
+/// Mute, deafen and search shortcuts, and double tap to reply.
 class ShortcutSettings extends StatelessWidget {
   const ShortcutSettings({super.key});
 
@@ -554,9 +555,9 @@ class ShortcutSettings extends StatelessWidget {
     return SettingsPage(
       title: context.l10n.shortcuts,
       builder: () => [
-        if (!onPhone) toggleKeysSection(context, state.voice),
+        if (supportsKeyboardShortcuts) toggleKeysSection(context, state.voice),
         if (GameOverlay.available) SettingsSection(context.l10n.inGameSettings, [gameChatKeyTile(context, state.voice)]),
-        if (!onPhone) searchKeySection(context, state.voice),
+        if (supportsKeyboardShortcuts) searchKeySection(context, state.voice),
         doubleTapReplySection(context),
       ],
     );

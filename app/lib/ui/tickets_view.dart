@@ -5,7 +5,6 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
@@ -14,6 +13,7 @@ import '../chat.dart';
 import '../state.dart';
 import '../updater.dart';
 import '../visible_timer.dart';
+import 'message_keys.dart';
 import 'theme.dart';
 import 'window_active.dart' show windowShown;
 import 'ticket_pictures.dart';
@@ -1104,12 +1104,13 @@ class _TicketScreenState extends State<TicketScreen> {
                     ),
                   ),
                 Expanded(
-                  // With a keyboard (PC, website), Enter sends and Shift+Enter starts a new line, as in chats.
-                  child: CallbackShortcuts(
-                    bindings: {
-                      if (defaultTargetPlatform != TargetPlatform.android &&
-                          defaultTargetPlatform != TargetPlatform.iOS)
-                        const SingleActivator(LogicalKeyboardKey.enter): _send,
+                  // Return works as it does in chat, including on an external iPhone or iPad keyboard.
+                  child: Focus(
+                    canRequestFocus: false,
+                    onKeyEvent: (_, event) {
+                      if (!sendsMessage(context, event, reply.value)) return KeyEventResult.ignored;
+                      unawaited(_send());
+                      return KeyEventResult.handled;
                     },
                     child: TextField(
                       controller: reply,

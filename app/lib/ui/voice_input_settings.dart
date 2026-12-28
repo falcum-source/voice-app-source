@@ -6,13 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/language.dart';
-import '../audio_mode.dart' show onPhone;
+import '../audio_mode.dart' show isIOS, onPhone;
 import '../desktop.dart';
 import '../voice.dart';
 import 'level_scale.dart';
 import 'mic_sound_settings.dart' show MicChoice;
 import 'message_search.dart' show SearchShortcut, DoubleTapReply;
-import 'settings_screen.dart' show SettingsSection;
+import 'settings_screen.dart' show SettingsControl, SettingsSection;
 import 'theme.dart';
 
 /// Input mode (voice activity or push to talk), and with push to talk its key and release delay.
@@ -97,19 +97,21 @@ Future<void> _recordKey(BuildContext context, VoiceController voice) async {
   if (picked != null) await voice.setPushToTalk(key: picked);
 }
 
-/// Shortcuts that mute and deafen you (each press toggles). Not on phones.
+/// Shortcuts that mute and deafen you (each press toggles).
 Widget toggleKeysSection(BuildContext context, VoiceController voice) {
   Widget tile({required bool deafen}) {
     final key = deafen ? voice.deafenKey : voice.muteKey;
-    return ListTile(
+    return SettingsControl(
       leading: Icon(deafen ? Icons.headset_off_outlined : Icons.mic_off_outlined),
       title: Text(deafen ? context.l10n.deafen : context.l10n.mute),
-      trailing: Row(
+      control: (_) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          OutlinedButton(
-            onPressed: () => _recordToggleKey(context, voice, deafen: deafen),
-            child: Text(key?.label ?? context.l10n.setKey),
+          Flexible(
+            child: OutlinedButton(
+              onPressed: () => _recordToggleKey(context, voice, deafen: deafen),
+              child: Text(key?.label ?? context.l10n.setKey),
+            ),
           ),
           if (key != null)
             IconButton(
@@ -186,32 +188,34 @@ Widget gameChatKeyTile(BuildContext context, VoiceController voice) => Listenabl
   },
 );
 
-/// The shortcut that opens the search (Ctrl+F unless changed): messages in the open chat, or "@" and a name to
+/// The shortcut that opens the search: messages in the open chat, or "@" and a name to
 /// message someone. Only while the app is in front.
 Widget searchKeySection(BuildContext context, VoiceController voice) => SettingsSection(context.l10n.search, [
   ValueListenableBuilder<ToggleKey?>(
     valueListenable: SearchShortcut.key,
-    builder: (context, key, _) => ListTile(
+    builder: (context, key, _) => SettingsControl(
       leading: const Icon(Icons.search),
       title: Text(context.l10n.search),
       subtitle: Text(context.l10n.searchKeys),
-      trailing: Row(
+      control: (_) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          OutlinedButton(
-            onPressed: () async {
-              voice.pickingKey = true;
-              try {
-                final picked = await showAppDialog<ToggleKey>(
-                  context: context,
-                  builder: (context) => const _PressAKey(mouseToo: false, combo: true),
-                );
-                if (picked != null) await SearchShortcut.set(picked);
-              } finally {
-                voice.pickingKey = false;
-              }
-            },
-            child: Text(key?.label ?? context.l10n.setKey),
+          Flexible(
+            child: OutlinedButton(
+              onPressed: () async {
+                voice.pickingKey = true;
+                try {
+                  final picked = await showAppDialog<ToggleKey>(
+                    context: context,
+                    builder: (context) => const _PressAKey(mouseToo: false, combo: true),
+                  );
+                  if (picked != null) await SearchShortcut.set(picked);
+                } finally {
+                  voice.pickingKey = false;
+                }
+              },
+              child: Text(key?.label ?? context.l10n.setKey),
+            ),
           ),
           if (key != null)
             IconButton(
@@ -221,7 +225,7 @@ Widget searchKeySection(BuildContext context, VoiceController voice) => Settings
             )
           else
             IconButton(
-              tooltip: context.l10n.resetShortcut,
+              tooltip: isIOS ? context.l10n.resetCommandSearch : context.l10n.resetShortcut,
               onPressed: () => SearchShortcut.set(SearchShortcut.standard),
               icon: const Icon(Icons.restart_alt),
             ),
@@ -234,6 +238,7 @@ Widget searchKeySection(BuildContext context, VoiceController voice) => Settings
 /// Double-clicking (PC) or double-tapping (phone) a message replies to it: shown here so people know, with a switch
 /// to turn it off.
 Widget doubleTapReplySection(BuildContext context) => SettingsSection(context.l10n.messages, [
+  if (isIOS) ListTile(leading: const Icon(Icons.keyboard_outlined), title: Text(context.l10n.externalKeyboardChat)),
   ValueListenableBuilder<bool>(
     valueListenable: DoubleTapReply.on,
     builder: (context, on, _) => AppSwitchTile(
@@ -287,7 +292,7 @@ class _PressAKey extends StatelessWidget {
   const _PressAKey({required this.mouseToo, this.combo = false});
   final bool mouseToo;
 
-  /// A mute or deafen shortcut: Ctrl, Shift and Alt are held with a key, not keys of their own.
+  /// For a shortcut, modifiers are held with a key.
   final bool combo;
 
   static final _modifiers = {
@@ -317,14 +322,9 @@ class _PressAKey extends StatelessWidget {
       onKeyEvent: mouseToo
           ? null
           : (node, event) {
-              if (event is! KeyDownEvent) return KeyEventResult.handled;
+              if (event is! KeyDownEvent || event.synthesized) return KeyEventResult.handled;
               if (combo && _modifiers.contains(event.logicalKey)) return KeyEventResult.handled;
-              final keyboard = HardwareKeyboard.instance;
-              final mods = !combo
-                  ? 0
-                  : (keyboard.isControlPressed ? ToggleKey.ctrl : 0) |
-                        (keyboard.isShiftPressed ? ToggleKey.shift : 0) |
-                        (keyboard.isAltPressed ? ToggleKey.alt : 0);
+              final mods = combo ? ToggleKey.heldModifiers : 0;
               if (event.logicalKey == LogicalKeyboardKey.escape && mods == 0) {
                 Navigator.pop(context);
               } else {
@@ -336,6 +336,8 @@ class _PressAKey extends StatelessWidget {
         combo
             ? (mouseToo
                   ? context.l10n.pressMouseCombo
+                  : isIOS
+                  ? context.l10n.pressComboIOS
                   : context.l10n.pressCombo)
             : mouseToo
             ? context.l10n.pressMouse
@@ -343,6 +345,7 @@ class _PressAKey extends StatelessWidget {
         style: const TextStyle(color: mutedText),
       ),
     ),
+    actions: [if (isIOS) TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel))],
   );
 }
 
