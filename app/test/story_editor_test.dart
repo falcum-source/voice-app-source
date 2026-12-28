@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:destinova/api.dart' show OutgoingPicture;
+import 'package:destinova/api.dart' show GroupSummary, OutgoingPicture;
+import 'package:destinova/features.dart';
 import 'package:destinova/ui/story_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -184,6 +185,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(posted?.picture.bytes, same(second));
     expect(posted?.layers, '');
+  });
+
+  testWidgets('server sharing lists only managed servers and confirms the audience', (tester) async {
+    final picture = base64Decode('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==');
+    final manager = GroupSummary.fromJson({'id': 'owls', 'name': 'Night owls', 'manageServer': true});
+    expect(GroupSummary.fromJson(manager.toJson()).canManageServer, isTrue);
+    expect(manager.sameAs(GroupSummary('owls', 'Night owls', false)), isFalse);
+    StoryDraft? posted;
+    Features.clear();
+    addTearDown(Features.clear);
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () async {
+              posted = await Navigator.push<StoryDraft>(
+                context,
+                MaterialPageRoute(builder: (_) => StoryEditor(_gif(picture), servers: [
+                  GroupSummary('one', 'My server', true),
+                  GroupSummary('two', 'Other server', false),
+                  manager,
+                ])),
+              );
+            },
+            child: const Text('Start'),
+          ),
+        ),
+      ),
+    ));
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Start');
+    expect(find.text('Share as a server'), findsNothing);
+    Features.take(['server-stories']);
+    await tester.pumpAndSettle();
+    await tap('Share as a server');
+    expect(find.text('Other server'), findsNothing);
+    await tap('My server');
+    expect(find.text('Share as My server?'), findsOneWidget);
+    await tap('Cancel');
+    expect(posted, isNull);
+    await tap('Share as a server');
+    await tap('Night owls');
+    expect(find.textContaining('All server members'), findsOneWidget);
+    await tap('Share with members');
+    expect(posted?.server?.id, 'owls');
+    expect(posted?.official, isFalse);
+    expect(posted?.picture.bytes, same(picture));
   });
 
   testWidgets('sharing as Destinova requires explicit confirmation', (tester) async {

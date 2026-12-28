@@ -344,10 +344,10 @@ void main() {
   });
 
   test('a story’s video goes up as it would from memory, and plays from the file it goes up from', () async {
-    Future<List<String>> sent(OutgoingPicture video, {required bool official}) async {
+    Future<List<String>> sent(OutgoingPicture video, {required bool official, String? serverId}) async {
       server = _Server()..stopsAfter = 3;
       serve();
-      Future<void> post() => online(() => api.postStory(video, layers: 'abc', official: official));
+      Future<void> post() => online(() => api.postStory(video, layers: 'abc', official: official, serverId: serverId));
       await expectLater(post(), throwsA(isA<ApiException>()));
       server.stopsAfter = null;
       await post();
@@ -358,9 +358,9 @@ void main() {
     final file = await fileToSend(await choose()), memory = await bytesToSend(movie);
     expect((file.file == null, memory.file == null), (false, true));
     expect(sendingController(file.file!)!.dataSource, Uri.file(file.file!.path).toString());
-    for (final official in [false, true]) {
-      final log = await sent(file, official: official);
-      expect(log, await sent(memory, official: official));
+    for (final (official, serverId) in [(false, null), (true, null), (false, 'owls')]) {
+      final log = await sent(file, official: official, serverId: serverId);
+      expect(log, await sent(memory, official: official, serverId: serverId));
       expect(log.where((line) => line.startsWith('PUT')).toSet(), hasLength(7));
       expect(log.where((line) => line.contains('stories/videos? abc ')), hasLength(1));
     }

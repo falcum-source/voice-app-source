@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:destinova/api.dart';
 import 'package:destinova/main.dart' show AppScope;
 import 'package:destinova/state.dart';
+import 'package:destinova/ui/custom_emoji.dart' show ServerAvatar;
 import 'package:destinova/ui/stories.dart';
 import 'package:destinova/ui/story_editor.dart';
 import 'package:destinova/ui/theme.dart';
@@ -84,7 +85,9 @@ class _Api extends Api {
   @override
   Future<void> viewStory(String id) async => views.add(id);
   @override
-  Future<void> postStory(OutgoingPicture picture, {String? layers, bool official = false}) async =>
+  Future<void> checkStoryVideoAccess(String id) async => throw ApiException(404, 'Story unavailable.');
+  @override
+  Future<void> postStory(OutgoingPicture picture, {String? layers, bool official = false, String? serverId}) async =>
       posted.add((picture, layers, official));
 }
 
@@ -163,8 +166,10 @@ void main() {
       final video = OutgoingPicture(_mp4(2000), 'video/mp4', 720, 1280);
       await api.postStory(picture);
       await api.postStory(picture, official: true);
+      await api.postStory(picture, serverId: 'owls', layers: 'abc');
       await api.postStory(video, layers: 'abc');
       await api.postStory(video, official: true);
+      await api.postStory(video, serverId: 'owls');
       expect(await api.storyVideoLink('a'), '$base/api/stories/a/play?u=me');
       expect(await api.storyVideo('a'), isNotNull);
     }, () => MockClient((request) async {
@@ -179,13 +184,53 @@ void main() {
     expect(asked, [
       'POST /api/stories -',
       'POST /api/destinova/stories -',
+      'POST /api/groups/owls/stories abc',
       'POST /api/stories/videos abc',
       'POST /api/destinova/stories/videos -',
+      'POST /api/groups/owls/stories/videos -',
       'GET /api/stories/a/stream -',
       'GET /api/stories/a/video -',
     ]);
     expect(Story({'id': 'a', 'author': 'b', 'username': 'c', 'expires': 0, 'seen': 0, 'mine': 0}).video, isFalse);
     expect(story(me, 'a').video, isTrue);
+  });
+
+  testWidgets('a server has its own story bubble and no private replies', (tester) async {
+    Story post(String id) => Story({
+      'id': id, 'author': 'server:owls', 'serverId': 'owls', 'username': 'Night owls',
+      'expires': DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch,
+    });
+    final (state, _) = await row(tester, [post('a'), post('b'), story(me, 'mine', video: false)]);
+    expect(find.text('Night owls'), findsOneWidget);
+    expect(tester.widget<ServerAvatar>(find.byType(ServerAvatar)).id, 'owls');
+    await tester.tap(find.text('Night owls'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(LinearProgressIndicator), findsNWidgets(2));
+    expect(find.text('Server'), findsOneWidget);
+    expect(find.text('Send message'), findsNothing);
+    expect(find.byKey(const ValueKey('story-delete')), findsNothing);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    await close(tester, state);
+  });
+
+  testWidgets('a cached server video cannot play after access is lost', (tester) async {
+    final (state, api) = await row(tester, [Story({
+      'id': 'a', 'author': 'server:owls', 'serverId': 'owls', 'username': 'Night owls', 'video': 1,
+      'expires': DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch,
+    })]);
+    api.poster = null;
+    final old = storyVideoOpener, cached = _Clip();
+    storyVideoOpener = (_, _, _) async => cached;
+    addTearDown(() => storyVideoOpener = old);
+    await tester.tap(find.text('Night owls'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Story unavailable'), findsOneWidget);
+    expect(cached.disposed, isTrue);
+    expect(api.views, isEmpty);
+    await close(tester, state);
   });
 
   testWidgets('a video story plays with its bar, waits while it loads, and goes on when it ends', (tester) async {
