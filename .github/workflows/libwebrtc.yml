@@ -20,9 +20,6 @@ on:
         description: 'What this library should fix or change, in a few plain words: test apps show it under its choice in Settings → Performance, so testers know what to try. Empty keeps the release''s last one'
         type: string
         default: ''
-  push:
-    branches: [main]
-    paths: ['native/libwebrtc/**', '.github/workflows/libwebrtc.yml']
 
 permissions:
   contents: write

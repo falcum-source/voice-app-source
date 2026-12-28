@@ -1,24 +1,18 @@
 # Two sites:
-#   - the TEST site (test.destinovacall.com, branch deploy-test): every push to main goes there, so changes can be
-#     tried without bothering real users;
+#   - the TEST site (test.destinovacall.com, branch deploy-test): where a run goes unless "release" is ticked, so
+#     changes can be tried without bothering real users;
 #   - the LIVE site (destinovacall.com, branch deploy): only updated when the workflow is started by hand with
 #     "release" ticked, once the test site is good.
 # The Android and Windows apps are built when started by hand with "apps" ticked: with "release" for everyone
-# (they talk to the live server), without it as test apps (they talk to the test server and update from it). A push to
-# main that changes the app also builds the Windows test app, in the same run (see the "changes" job).
+# (they talk to the live server), without it as test apps (they talk to the test server and update from it).
 # Repository variables API_URL and TEST_API_URL (Settings → Secrets and variables → Actions → Variables) can change
 # the two servers' addresses. Builds can be downloaded from the run's "Artifacts".
 name: Build
 
 on:
-  push:
-    branches: [main]
-    # Text-only changes (CLAUDE.md, READMEs) change nothing that's built.
-    paths-ignore: ['**.md']
-  pull_request:
-    paths-ignore: ['**.md']
-  # Pushes to main build and publish the server and website to the test site. Started by hand (or by Claude via the
-  # API): "release" publishes to the live site instead, "apps" also builds the phone and PC apps.
+  # Only started by hand (or by Claude via the API) when the owner asks: this repository is private, so every build
+  # uses up its few free minutes. Nothing builds on a push or a pull request. Without inputs it publishes the server
+  # and website to the test site; "release" publishes to the live site instead, "apps" also builds the phone and PC apps.
   workflow_dispatch:
     inputs:
       release:
@@ -309,7 +303,7 @@ jobs:
         run: UV_THREADPOOL_SIZE=$(nproc) node ../.github/squeeze-web.mjs build/web
         env: { SQUEEZE_CACHE: '${{ runner.temp }}/squeezed-engines' }
       - uses: actions/upload-artifact@v4
-        with: { name: destinova-web, path: app/build/web, if-no-files-found: error, retention-days: 7 }
+        with: { name: destinova-web, path: app/build/web, if-no-files-found: error, retention-days: 1 }
 
   # Build the static scanner alongside the other jobs, even on a cold
   # cache. The model files come from the deployment checkout, never the cache.
@@ -354,7 +348,7 @@ jobs:
             timeout 90 bin/picture-check "server/picture-check/model/${model%:*}.onnx" "${model#*:}" </dev/null | grep -Fx ready
           done
       - uses: actions/upload-artifact@v4
-        with: { name: destinova-scanner, path: bin/picture-check, if-no-files-found: error, retention-days: 7 }
+        with: { name: destinova-scanner, path: bin/picture-check, if-no-files-found: error, retention-days: 1 }
 
   # A ready-to-run copy of the server with the browser version and the app downloads inside, on the "deploy" branch
   # (live) or "deploy-test" (test). Hostinger deploys each site from its branch, so it never builds the Flutter app.
@@ -842,6 +836,7 @@ jobs:
         if: inputs.phone_check != true
         with:
           name: destinova-android
+          retention-days: 3
           path: |
             app/build/Destinova.apk
             app/build/android-cert-sha256.txt
@@ -1157,7 +1152,7 @@ jobs:
           description: Destinova Setup
           description-url: https://destinovacall.com
       - uses: actions/upload-artifact@v4
-        with: { name: destinova-windows-installer, path: app/build/installer/DestinovaSetup.exe, compression-level: 0, if-no-files-found: error }
+        with: { name: destinova-windows-installer, path: app/build/installer/DestinovaSetup.exe, compression-level: 0, if-no-files-found: error, retention-days: 3 }
 
   # Signing in over Dart's own connections and over Windows' (WinHTTP), on a machine of its own so the installer isn't
   # held up by it. Runs whenever the windows job does, and deploy-apps publishes nothing if it fails.
@@ -1346,7 +1341,7 @@ jobs:
             --output-path build\store --output-name Destinova
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
-        with: { name: destinova-microsoft-store, path: app/build/store/Destinova.msix }
+        with: { name: destinova-microsoft-store, path: app/build/store/Destinova.msix, retention-days: 5 }
 
   # The Google Play bundle (Destinova.aab): the normal app for the live server, signed with the same permanent key as
   # the site's APK (it's Play's upload key, and Play App Signing re-signs with that same key once it's been given to
@@ -1480,7 +1475,7 @@ jobs:
           if [ "$bad" = 1 ]; then echo "::warning::Some native libraries aren't 16 KB aligned: Play will refuse the bundle (see the summary)."; fi
           echo "Checked $(ls "$work"/base/lib/arm64-v8a/*.so | wc -l) libraries."
       - uses: actions/upload-artifact@v4
-        with: { name: destinova-google-play, path: app/build/Destinova.aab }
+        with: { name: destinova-google-play, path: app/build/Destinova.aab, retention-days: 5 }
 
   # Joining Play App Signing with the app's own key (Play Console → Test and release → App integrity → App signing →
   # "Export and upload a key from Java keystore"): Google's PEPK tool encrypts the permanent key (secret

@@ -2,15 +2,39 @@
 
 Applies to all AI agents working on Destinova VC (including Claude, Codex/ChatGPT and local AI). Read this file before starting work. This repository is the voice-call app, not the separate local AI project.
 
+## Two repositories, and builds only when the owner asks (since Dec 28, 2026)
+
+This section takes precedence over anything below about automatic builds or pushes that publish to the test site.
+
+- **`falcum-source/voice-app-source`** (private) is the code. Work, branches, pushes and workflow runs belong there.
+- **`falcum-source/voice-app`** (public) only holds what the server and installed apps download: `main` (`vps/`),
+  `deploy`, `deploy-test` and the releases. Build publishes to it (variable `PUBLIC_REPO`, secret `PUBLIC_REPO_TOKEN`).
+  **Never push code or a source branch there**: check `git remote -v` before every push, since a clone from before the
+  change still has the old address, which is now the public repository. Never rename either one: the server and the
+  installed apps read the public one by its name.
+- **Nothing builds on a push or a pull request.** Builds use up the few free minutes of a private repository. Push
+  finished work to `main` as usual, run the tests locally, and say that it isn't on the test site yet. Start a build
+  only when the owner asks, with everything finished so far in one run:
+  - test site only: `gh api -X POST repos/falcum-source/voice-app-source/actions/workflows/build.yml/dispatches -f ref=main`
+  - test site and Windows test app: add `-f 'inputs[apps]=true' -f 'inputs[android]=false'`
+  - a live release: the release commands below.
+- The iPhone compile check, the FFmpeg and the WebRTC library workflows are also started by hand only.
+- A run's files are kept for a short time (storage is limited too): installers 3 days, store packages 5 days. Tell the
+  owner to download store packages in time. `webrtc_from_run` only works within those 3 days.
+
 ## One chat follows each automatic build
 
 Only the chat that pushed the latest code to `main` follows its automatic checks and test deployment. Before checking, and again after each wait, check whether a newer push has taken over. Ignore Markdown-only pushes because they do not start a build.
 
 If another push starts a newer build, stop checking immediately. Leave the new run to the chat that pushed it. Do not follow either run, its jobs, artifacts, downloads or deployment any further. Report your own commit and any result already known, and leave unverified results unconfirmed. This takes precedence over all build monitoring and reporting requirements below. A chat that made no build-triggering push does no automatic monitoring.
 
-## Codex scope for Destinova VC
+## Codex does the same as Claude (the owner, Dec 28, 2026)
 
-Codex implements, reviews and tests requested changes, reconciles current main, pushes finished changes promptly to main and verifies its own automatic checks and test deployment only while its build is current. Stop there. Report the exact commit, automatic run and any failures or missing coverage. Codex must not manually initiate builds, dispatch workflows, rerun jobs, upload builds, publish releases or deploy to live. Existing production runs may be monitored read-only for feature inclusion and regressions when the owner asks. Do not retry or intervene. Claude handles future live builds at the owner's request. This Codex-only rule takes precedence over the release and manual dispatch instructions below for Codex. It does not restrict Claude or disable automatic main builds.
+Codex/ChatGPT follows the same rules as Claude: it implements, tests and pushes finished work to the private
+`voice-app-source` `main`, and starts test builds and live releases with the commands in this file, only when the owner
+asks. The release audit, risk check, update notes approval, held releases and everything else that is the owner's own
+decision apply to it in full. Where something below says "Claude", it means any AI agent. An agent without `gh` or
+GitHub access says so and gives the owner the exact steps in GitHub → `voice-app-source` → Actions → Build → Run workflow.
 
 ## English first on TEST
 
@@ -65,13 +89,13 @@ Use the existing **Build** workflow (`.github/workflows/build.yml`) for standard
   (destinovacall.com) and the live apps only change when the user says to release.
 - Don't ask whether to release: the user says so themselves when they're happy. Then start a release (live site,
   Android and Windows apps):
-  `gh api -X POST repos/falcum-source/voice-app/actions/workflows/build.yml/dispatches -f ref=main -f 'inputs[release]=true' -f 'inputs[apps]=true'`
+  `gh api -X POST repos/falcum-source/voice-app-source/actions/workflows/build.yml/dispatches -f ref=main -f 'inputs[release]=true' -f 'inputs[apps]=true'`
 - Test apps (they talk to the test server and update from it) are built with `-f 'inputs[apps]=true'` and without
   `release`. **Every push to `main` that changes the app also builds a Windows-only test app** (the user wants this
   every time): build.yml does it by itself, in the push's own run (its `changes` job checks `app/`, `native/` and
   `.github/*.ps1`), together with the test site. Don't start a second run for it: that only builds the site twice.
   Give the user that one run's link. (By hand, if ever needed:
-  `gh api -X POST repos/falcum-source/voice-app/actions/workflows/build.yml/dispatches -f ref=main -f 'inputs[apps]=true' -f 'inputs[android]=false'`.)
+  `gh api -X POST repos/falcum-source/voice-app-source/actions/workflows/build.yml/dispatches -f ref=main -f 'inputs[apps]=true' -f 'inputs[android]=false'`.)
 - iPhone: not built unless asked: `-f 'inputs[ios]=true'`. **The user wants iPhone builds to be live builds only**: when
   they say to push or build for iPhone, build it with a release (live server), never a test one. A full release with
   the iPhone: add `-f 'inputs[ios]=true'` to the release command. To build only the iPhone app that's live now (the
@@ -109,7 +133,7 @@ Use the existing **Build** workflow (`.github/workflows/build.yml`) for standard
   build number). Update posts only go out for a new notes id, so unchanged notes post nothing.
 - **"Build on Windows only"** (the user wants this every time): keep the last release's version and only add a new
   build (build number) to it, no new 1.0.x and no tag, Windows app only (Android download stays as it is):
-  `gh api -X POST repos/falcum-source/voice-app/actions/workflows/build.yml/dispatches -f ref=main -f 'inputs[release]=true' -f 'inputs[apps]=true' -f 'inputs[same_version]=true' -f 'inputs[android]=false'`
+  `gh api -X POST repos/falcum-source/voice-app-source/actions/workflows/build.yml/dispatches -f ref=main -f 'inputs[release]=true' -f 'inputs[apps]=true' -f 'inputs[same_version]=true' -f 'inputs[android]=false'`
   As with any release, this also puts the site and server from `main` live.
 - **Android and iPhone only** (Windows apps stay on the version they have, no Windows update post): add
   `-f 'inputs[windows]=false'` to the release command (with `-f 'inputs[ios]=true'` for the iPhone).
