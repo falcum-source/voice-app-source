@@ -6,10 +6,10 @@ import { randomInt } from 'node:crypto';
 import { core } from './core.mjs';
 
 export const searchLimit = 30 * 60_000;
-const widenEvery = 60_000;
-const openRange = 10 * 60_000;
-// The longer a search takes, the faster it widens (the owner, Dec 29, 2026): ±50 Elo more after the first minute,
-// then every minute adds 25 more than the last (100, 150, 225, 325, 450, 600, ...), and anyone from ten minutes on.
+const widenEvery = 30_000;
+const openRange = 5 * 60_000;
+// The longer a search takes, the faster it widens (the owner, Dec 29, 2026): ±50 Elo more after the first 30 seconds,
+// then every 30 seconds add 25 more than the last (100, 150, 225, 325, 450, 600, ...), and anyone from five minutes on.
 export const spread = age => {
   if (age >= openRange) return Infinity;
   const steps = Math.floor(Math.max(0, age) / widenEvery);

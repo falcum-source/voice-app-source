@@ -210,7 +210,7 @@ test('whoever isn’t to blame for a cancelled COM match searches on, with the t
   await answer(d, 'declineMatch', first);
   assert.deepEqual(await queued(), [2,2,2,null,null]);
   assert.deepEqual([(await com(a)).secondsLeft, (await com(c)).secondsLeft], [1490, 1790]);
-  assert.equal((await com(a)).range, 600);
+  assert.equal((await com(a)).range, null); // anyone
   // Nobody has to press anything: the next player makes the match.
   const second = (await com(e, duo)).offer;
   assert.notEqual(second.id, first.id);
@@ -586,8 +586,6 @@ test('a failed COM search expires on the oldest widening and invalidates on rati
   t.mock.timers.tick(1234);
   assert.equal((await com(b, join)).queued, 1);
   t.mock.timers.tick(28765);
-  await com(a, pulse); // still here: a search is dropped after a minute without one
-  t.mock.timers.tick(30000);
   assert.equal((await com(b, pulse)).queues[2].waiting, 2);
   t.mock.timers.tick(1);
   const { offer } = await com(b, pulse);
@@ -948,7 +946,7 @@ test('5v5 fills around intact parties and balances total Elo, including after wi
   ];
   assert.equal(matchTeams(rows, 5, 0), null);
   const teams = matchTeams(rows, 5, 900_000);
-  assert.deepEqual([0, 59_999, 60_000, 120_000, 180_000, 300_000, 599_999, 600_000].map(spread),
+  assert.deepEqual([0, 29_999, 30_000, 60_000, 90_000, 150_000, 299_999, 300_000].map(spread),
     [100, 100, 150, 225, 325, 600, 1450, Infinity]);
   assert.ok(teams.every(side => side.length === 5));
   const sums = teams.map(side => side.reduce((n, p) => n + p.rating, 0));
@@ -988,8 +986,8 @@ test('a search counts only the players who could be in its match', async () => {
   const trios = ['a', 'b', 'c', 'd'].flatMap(id => party(id, 1000, 1000, 1000));
   assert.deepEqual(matchFill(trios, 5, 0), { a: 6, b: 6, c: 6, d: 6 });
   // Someone who has waited longer reaches further, and takes you along.
-  const long = [{ leader: 'long', rating: 1300, started: -300_000 }, ...party('new', 1000)];
-  assert.equal(spread(300_000), 600);
+  const long = [{ leader: 'long', rating: 1300, started: -150_000 }, ...party('new', 1000)];
+  assert.equal(spread(150_000), 600);
   assert.deepEqual(matchFill(long, 1, 0), { long: 2, new: 2 });
   // It's full exactly when there's a match.
   let seed = 7;
