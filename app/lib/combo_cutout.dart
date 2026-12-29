@@ -360,16 +360,22 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
   return filled;
 }
 
-// Work only on the one-pixel silhouette. Use the transition between the
-// adjacent background and interior colors to recover blended edge coverage.
-// Where the colors don't line up, soften stair steps but keep straight edges.
+// Initial antialiasing of the silhouette. Even when the colors don't line
+// up, soften stair steps but keep straight edges.
 int _edgeAlpha(Uint8List mask, Uint8List rgb, int p, int w) {
   final left = mask[p - 1], right = mask[p + 1], up = mask[p - w], down = mask[p + w];
   if (left + right + up + down == 4 * 255) return 255;
-  final step = _inwardStep(mask, p, w);
+  final step = (right - left).sign + w * (down - up).sign;
   final fallback = left + right + up + down <= 2 * 255 ? 192 : 255;
   if (step == 0 || mask[p + step] == 0 || mask[p - step] != 0) return fallback;
-  final inside = 4 * (p + step), outside = 4 * (p - step);
+  final alpha = _coverage(rgb, p, p - step, p + step);
+  return alpha == null ? fallback : math.min(alpha, fallback);
+}
+
+// Project a screenshot pixel onto the line between the panel and the item.
+// A large residual indicates a different color (for example a painted stripe).
+int? _coverage(Uint8List rgb, int p, int background, int foreground) {
+  final inside = 4 * foreground, outside = 4 * background;
   int contrast = 0, projection = 0, distance = 0;
   for (int c = 0; c < 3; c++) {
     final delta = rgb[inside + c] - rgb[outside + c], value = rgb[4 * p + c] - rgb[outside + c];
@@ -381,33 +387,132 @@ int _edgeAlpha(Uint8List mask, Uint8List rgb, int p, int w) {
       projection < 0 ||
       projection >= contrast ||
       distance - projection * projection / contrast > 400) {
-    return fallback;
+    return null;
   }
-  return (255 * projection / contrast).round().clamp(16, fallback);
+  return (255 * projection / contrast).round().clamp(16, 255);
 }
 
-int _inwardStep(Uint8List mask, int p, int w) {
-  int present(int q) => mask[q] == 0 ? 0 : 1;
-  return present(p + 1) - present(p - 1) + w * (present(p + w) - present(p - w));
-}
-
-/// Remove the old panel tint from newly translucent pixels. Borrow color
-/// only from a fully opaque neighbor, so the result is independent of scan
-/// order. Existing transparent PNGs keep their own colors and coverage.
+/// A resized screenshot can blend the panel into several rows of pixels.
+/// Follow that transition inward, correcting the mask and RGB in place.
 void cleanComboEdges(ComboPixels image, Uint8List mask) {
-  final w = image.width, rgb = image.rgba;
-  for (int p = w + 1; p < mask.length - w - 1; p++) {
-    final alpha = mask[p];
-    if (alpha == 0 || alpha == 255 || rgb[4 * p + 3] != 255 || p % w == 0 || p % w == w - 1) continue;
-    final step = _inwardStep(mask, p, w);
-    if (step == 0 || mask[p + step] != 255 || mask[p - step] != 0) continue;
-    // Only unmix edges where the original color agrees with this coverage.
-    bool blended = true;
-    for (int c = 0; c < 3; c++) {
-      final expected = rgb[4 * (p + step) + c] * alpha + rgb[4 * (p - step) + c] * (255 - alpha);
-      if ((expected - 255 * rgb[p * 4 + c]).abs() > 255 * 16) blended = false;
+  final w = image.width, h = image.height, rgb = image.rgba;
+  const depth = 5;
+  final coverage = Uint8List(depth);
+  final colors = <int, int>{};
+  var removed = false;
+  void trace(int background, int step, int available) {
+    // Leave original transparent PNGs untouched.
+    if (rgb[4 * background + 3] != 255) return;
+    removed = true;
+    var length = 0;
+    while (length < depth && length < available) {
+      final p = background + (length + 1) * step;
+      if (mask[p] == 0 || rgb[4 * p + 3] != 255) break;
+      length++;
     }
-    if (blended) rgb.setRange(p * 4, p * 4 + 3, rgb, (p + step) * 4);
+    if (length < 2) return;
+    // At a pale panel's edge, compression can leave isolated opaque specks
+    // almost identical to the panel. Keep them faint without clipping tips.
+    if (rgb[4 * background] > 110) {
+      final first = background + step;
+      int distance = 0;
+      for (int c = 0; c < 3; c++) {
+        final delta = rgb[4 * first + c] - rgb[4 * background + c];
+        distance += delta * delta;
+      }
+      const tolerance = 24 * 24;
+      if (distance < tolerance) mask[first] = math.min(mask[first], math.max(16, distance * 255 ~/ tolerance));
+    }
+
+    // Try the longest smooth transition first. A plateau, color change
+    // or reversal stops us from borrowing across a seam or a thin blade.
+    candidates:
+    for (var n = length; n >= 2; n--) {
+      final inside = background + n * step;
+      for (int j = 1; j < n; j++) {
+        final alpha = _coverage(rgb, background + j * step, background, inside);
+        if (alpha == null || alpha < coverage[j - 1] + 5 || alpha > 250) continue candidates;
+        coverage[j] = alpha;
+      }
+      for (int j = 1; j < n; j++) {
+        final p = background + j * step;
+        if (colors.containsKey(p) && coverage[j] >= mask[p]) continue;
+        mask[p] = math.min(mask[p], coverage[j]);
+        colors[p] = rgb[inside * 4] << 16 | rgb[inside * 4 + 1] << 8 | rgb[inside * 4 + 2];
+      }
+      return;
+    }
+  }
+
+  // Only begin a trace at an actual border. Include diagonal crossings so
+  // a sloping cuff gets the same treatment as a horizontal blade.
+  for (int p = 0; p < mask.length; p++) {
+    if (mask[p] == 0) continue;
+    final x = p % w, y = p ~/ w;
+    for (int dy = -1; dy <= 1; dy++) {
+      if (y - dy < 0 || y - dy >= h) continue;
+      for (int dx = -1; dx <= 1; dx++) {
+        final step = dy * w + dx;
+        if (x - dx < 0 || x - dx >= w || mask[p - step] != 0) continue;
+        final across = dx == 0 ? depth : (dx < 0 ? x + 1 : w - x);
+        final down = dy == 0 ? depth : (dy < 0 ? y + 1 : h - y);
+        trace(p - step, step, math.min(across, down));
+      }
+    }
+  }
+  // Sample only the original pixels, even where two directions overlap.
+  colors.forEach((p, color) {
+    rgb[4 * p] = color >> 16;
+    rgb[4 * p + 1] = color >> 8;
+    rgb[4 * p + 2] = color;
+  });
+  if (removed) _smoothContour(image, mask);
+}
+
+// Average coverage along the silhouette, across small bumps and notches.
+// The difference between opposite sides of a local square gives the inward
+// normal. A weak normal means a tip, narrow gap or flat region: leave it be.
+void _smoothContour(ComboPixels image, Uint8List mask) {
+  final w = image.width, h = image.height, rgb = image.rgba;
+  final source = Uint8List.fromList(mask);
+  const radius = 4;
+  for (int y = radius; y < h - radius; y++) {
+    for (int x = radius; x < w - radius; x++) {
+      final p = y * w + x, a = source[p];
+      if (a == source[p - 1] && a == source[p + 1] && a == source[p - w] && a == source[p + w]) continue;
+      // Only repair a missing pixel when the item borders it on both
+      // axes. Don't grow the bounds or bleed across a straight finger gap.
+      if (a == 0 && (source[p - 1] + source[p + 1] == 0 || source[p - w] + source[p + w] == 0)) continue;
+      int gx = 0, gy = 0;
+      for (int j = -radius; j <= radius; j++) {
+        gx += source[p + w * j + radius] - source[p + w * j - radius];
+        gy += source[p + j + w * radius] - source[p + j - w * radius];
+      }
+      final length = math.max(gx.abs(), gy.abs());
+      if (length < radius * 255) continue;
+      final alongX = gy.abs() >= gx.abs();
+      final major = alongX ? 1 : w, minor = alongX ? w : 1;
+      final slope = alongX ? -gx / gy : -gy / gx;
+      double sum = a.toDouble();
+      for (int k = 1; k <= radius; k++) {
+        final shift = k * slope, whole = shift.truncate();
+        final fraction = (shift - whole).abs();
+        final d = k * major + whole * minor;
+        sum += (source[p + d] + source[p - d]) * (1 - fraction);
+        if (fraction > 0) {
+          final next = d + (shift < 0 ? -minor : minor);
+          sum += (source[p + next] + source[p - next]) * fraction;
+        }
+      }
+      final alpha = (sum / (radius * 2 + 1)).round();
+      if (a == 0 && alpha > 0) {
+        // Never expose the discarded panel when repairing a notch.
+        final inside = p + gx.sign + gy.sign * w;
+        if (source[inside] == 0) continue;
+        rgb.setRange(p * 4, p * 4 + 3, rgb, inside * 4);
+      }
+      mask[p] = alpha;
+    }
   }
 }
 

@@ -103,6 +103,68 @@ void main() {
     expect(mask[120 * 240 + 179], 255);
     expect(mask[70 * 240 + 50], inExclusiveRange(128, 255));
   });
+  test('a multi-pixel fringe takes the color of the cuff without losing its white trim', () {
+    // Four edge pixels contain 20%, 40%, 60% and 80% of the dark cuff.
+    const panel = 0x96a0b4, cuff = 0x192337;
+    final frame = _Frame(144, 128, panel)
+      ..rect(30, 30, 114, 94, cuff)
+      ..rect(30, 30, 31, 94, 0x7d879b)
+      ..rect(31, 30, 32, 94, 0x646e82)
+      ..rect(32, 30, 33, 94, 0x4b5569)
+      ..rect(33, 30, 34, 94, 0x323c50)
+      ..rect(112, 30, 114, 94, 0xffffff)
+      ..rect(60, 44, 80, 68, panel);
+    final mask = comboMask(frame.pixels)!;
+    cleanComboEdges(frame.pixels, mask);
+    final start = 60 * frame.width + 30;
+    expect(mask.sublist(start - 1, start + 5), [0, 51, 102, 153, 204, 255]);
+    for (int p = start; p < start + 4; p++) {
+      expect(frame.bytes.sublist(p * 4, p * 4 + 3), [25, 35, 55]);
+    }
+    expect(mask[start + 36], 0);
+    expect(mask[start + 83], 255);
+    expect(frame.bytes.sublist(4 * (start + 83), 4 * (start + 84)), [255, 255, 255, 255]);
+  });
+  test('a diagonal blade edge sheds the panel color on either slope', () {
+    for (final slope in [-1, 1]) {
+      final frame = _Frame(128, 128, 0x96a0b4);
+      for (int x = 25; x < 102; x++) {
+        final y = 52 + slope * (x - 64);
+        frame
+          ..rect(x, y, x + 1, y + 24, 0x192337)
+          ..rect(x, y, x + 1, y + 2, 0x7d879b)
+          ..rect(x, y + 2, x + 1, y + 4, 0x646e82)
+          ..rect(x, y + 4, x + 1, y + 6, 0x4b5569)
+          ..rect(x, y + 6, x + 1, y + 8, 0x323c50);
+      }
+      final mask = comboMask(frame.pixels)!;
+      cleanComboEdges(frame.pixels, mask);
+      for (int y = 52; y < 60; y++) {
+        final p = y * frame.width + 64;
+        expect(frame.bytes.sublist(4 * p, 4 * p + 3), [25, 35, 55]);
+        expect(mask[p], 51 * (1 + (y - 52) ~/ 2));
+      }
+    }
+  });
+  test('pale fingertips lose the single-pixel teeth but keep the space between them', () {
+    const panel = 0x97a5b6, fabric = 0xdcd9c8;
+    final frame = _Frame(144, 128, panel)
+      ..rect(30, 34, 119, 52, fabric)
+      ..rect(30, 56, 125, 74, fabric)
+      ..rect(30, 42, 52, 86, 0x8db614)
+      ..rect(74, 34, 75, 35, panel)
+      ..rect(92, 33, 93, 34, fabric);
+    final mask = comboMask(frame.pixels)!;
+    int at(int x, int y) => y * frame.width + x;
+    cleanComboEdges(frame.pixels, mask);
+    expect(mask[at(74, 34)], greaterThan(175), reason: 'one-pixel notch');
+    expect(frame.bytes[4 * at(74, 34)], 220, reason: 'borrowed the fabric color, not the panel');
+    expect(mask[at(92, 33)], lessThan(50), reason: 'one-pixel spike');
+    expect(mask[at(86, 40)], 255);
+    for (int y = 52; y < 56; y++) {
+      expect(mask[at(85, y)], 0);
+    }
+  });
   test('a marketplace tile removes dark dots and the price without swallowing the graphite handle', () {
     final frame = _Frame(250, 230, 0x98aabb)..rect(7, 6, 238, 215, 0x21282c);
     for (int x = 12; x < 235; x += 5) {
@@ -210,7 +272,10 @@ void main() {
     expect(comboMask(frame.pixels), isNull);
     frame.rect(12, 30, 71, 41, 0x0044fb);
     frame.rect(88, 36, 101, 41, 0xf3ee00, alpha: 113);
+    final original = Uint8List.fromList(frame.bytes);
     final mask = comboMask(frame.pixels)!;
+    cleanComboEdges(frame.pixels, mask);
+    expect(frame.bytes, original);
     expect(mask[37 * 128 + 92], 113);
     expect(mask[37 * 128 + 72], 0);
     expect(mask[37 * 128 + 62], 255);
