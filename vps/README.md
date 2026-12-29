@@ -2,7 +2,7 @@
 
 One server runs everything: the live site and API (`destinovacall.com`), the test site (`test.destinovacall.com`)
 and voice, camera and screen sharing (LiveKit, `voice.destinovacall.com`). Nothing is hosted on Hostinger or
-LiveKit Cloud any more, so there are no limits on requests at once and no per-GB billing for voice.
+LiveKit Cloud any more, so voice has no per-GB billing from LiveKit Cloud.
 
 GitHub Actions publishes `deploy-test` from `main` and `deploy` for releases. The VPS checks once a minute.
 The live host has a systemd override for [rolling API updates](rolling-live.mjs). The test site still uses
@@ -207,6 +207,38 @@ The apps don't need an update: they use the same addresses.
   systemctl start destinova@live
   ```
   Videos sent in its servers are files, swept an hour after the deletion: only Hetzner's server backups have them.
+
+## When HTTPS stops responding
+
+Check the Node API, Caddy on the same host, then the public API from another network. A static homepage can
+still answer while the API is down. Check the kernel journal even when the current service shows zero OOM
+events, since a restart can reset its counters.
+
+```sh
+curl -fsS -m 5 http://127.0.0.1:8080/api/health
+curl -fsS -m 5 --resolve destinovacall.com:443:127.0.0.1 https://destinovacall.com/api/health
+systemctl show caddy -p ActiveState -p MemoryCurrent -p MemoryPeak -p MemoryMax -p NRestarts
+journalctl -k --since '15 minutes ago' --no-pager | grep -Ei 'killed process|oom-kill|SYN flooding|conntrack.*full'
+```
+
+- Setup serves GET and HEAD on the live homepage directly from `web/home.html` when available. Check for
+  `X-Destinova-Home: static`. Keep the file readable by Caddy and its response headers in sync with the app.
+  Node still handles the API, /app, downloads and the fallback if the homepage file is missing.
+- Caddy allows 10 seconds for HTTP headers and caps them at 64 KB. Large uploads and long polls keep their
+  existing body and response timeouts. Around 512 simultaneous requests to the live Node upstream Caddy will
+  start returning 503s. Long polls count too. Watch for 503s during normal peak hours and tune accordingly.
+- A per-service memory limit protects the rest of the machine. On the 8 GB host the operator uses
+  `GOMEMLIMIT=1536MiB` and `MemoryMax=3G` with `Restart=on-failure` in a systemd drop-in under
+  `/etc/systemd/system/caddy.service.d/`. Monitor restarts since hitting the hard limit interrupts every site.
+- During a suspected HTTP/2 flood an operator can temporarily add `protocols h1` (indented four spaces)
+  inside both `servers` and `servers :443` if present. This disables HTTP/2 and HTTP/3 and can slow ordinary
+  clients. Setup preserves that exact line on reruns. Remove both lines to restore normal protocol negotiation
+  after upstream filtering is in place. Back up the Caddyfile, validate with
+  `caddy validate --config /etc/caddy/Caddyfile` and plan for interrupted calls if restarting Caddy.
+- Ask the hosting provider for network filtering and use an edge rate limit scoped to the live hostname and
+  homepage. Preserve direct TURN and voice routing, the geographic relay, API polling, uploads and WebSockets.
+  Verify which names are aliases before changing DNS. An origin firewall rule that admits only a web CDN on
+  shared TCP 443 will also cut off direct TURN clients. A DNS zone alone provides no HTTP filtering.
 
 ## Sending more at once
 

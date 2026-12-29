@@ -421,20 +421,31 @@ EOF
 # idle: a phone that left the app gets a packet every 15 s, which wakes its radio, for as long as its unused connection
 # is kept. The apps use one again for 15 s at most, and what they wait for comes within 25 s, so a minute is enough.
 write_caddyfile() {
+local protocols=''
+# Preserve the operator's emergency HTTP/1.1 mode on reruns, including the no-relay retry.
+if grep -qx '    protocols h1' /etc/caddy/Caddyfile 2>/dev/null; then
+  protocols='    protocols h1'
+fi
 {
   echo "# Written by vps/setup.sh; running it again rewrites this."
   echo "{"
   echo "  servers {"
   echo "    timeouts {"
   echo "      idle 1m"
+  echo "      read_header 10s"
   echo "    }"
+  echo "    max_header_size 64KB"
+  if [ -n "$protocols" ]; then echo "$protocols"; fi
   echo "  }"
   if [ "$TURN_TLS" = 1 ]; then
     cat <<EOF
   servers :443 {
     timeouts {
       idle 1m
+      read_header 10s
     }
+    max_header_size 64KB
+$protocols
     # Connections for $TURN are voice relays, not web pages: take the encryption off and pass them to
     # LiveKit's relay (with the sender's address). Everything else goes on to the sites as usual.
     listener_wrappers {
@@ -459,7 +470,45 @@ EOF
 SERVED=(); WAITING=()
 add_site() { # address upstream
   if points_here "$1"; then
-    printf '\n%s {\n  encode zstd gzip\n  reverse_proxy %s\n}\n' "$1" "$2" >> /etc/caddy/Caddyfile
+    # Keep a burst of homepage requests away from Node. Deployments without home.html
+    # still use the app's original fallback. Match the public HTML headers in server/app.mjs.
+    if [ "$1" = "$LIVE" ]; then
+      cat >> /etc/caddy/Caddyfile <<EOF
+
+$1 {
+  @other not path /
+  encode @other zstd gzip
+  @front {
+    path /
+    method GET HEAD
+    file {
+      root /srv/destinova/live/web
+      try_files /home.html
+    }
+  }
+  handle @front {
+    root * /srv/destinova/live/web
+    rewrite * /home.html
+    header {
+      X-Destinova-Home static
+      Cache-Control no-cache
+      X-Content-Type-Options nosniff
+      X-Frame-Options SAMEORIGIN
+      Referrer-Policy no-referrer
+      Strict-Transport-Security max-age=31536000
+      Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
+      Content-Security-Policy-Report-Only "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'"
+    }
+    file_server
+  }
+  reverse_proxy $2 {
+    unhealthy_request_count 512
+  }
+}
+EOF
+    else
+      printf '\n%s {\n  encode zstd gzip\n  reverse_proxy %s\n}\n' "$1" "$2" >> /etc/caddy/Caddyfile
+    fi
     SERVED+=("$1")
   else
     WAITING+=("$1")

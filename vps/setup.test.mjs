@@ -117,18 +117,30 @@ test('a site is brought up to date with its branch, and the app downloads in it 
   assert.equal(update(), '');
 });
 
-test('an unused connection is closed after a minute, with and without the voice relay', t => {
+test('Caddy bounds headers and protects the live homepage with and without the voice relay', t => {
   const dir = folder(t);
-  for (const relay of [0, 1]) {
+  for (const relay of [0, 1]) for (const emergency of [false, true]) {
     const write = 'write_caddyfile() {\n' + setup.split('\nwrite_caddyfile() {\n')[1].split('\n}\nwrite_caddyfile\n')[0] + '\n}\n';
-    const file = join(dir, 'Caddyfile' + relay);
-    const result = spawnSync('bash', ['-eu', '-c', `points_here() { true; }; TURN_TLS=${relay} TURN=turn.x VOICE=voice.x TEST=test.x LIVE=x\n`
+    const file = join(dir, 'Caddyfile' + relay + emergency);
+    if (emergency) writeFileSync(file, '{\n  servers {\n    protocols h1\n  }\n}\n');
+    const result = spawnSync('bash', ['-eu', '-c', `points_here() { true; }; relay_part() { :; }; TURN_TLS=${relay} TURN=turn.x VOICE=voice.x TEST=test.x LIVE=x\n`
       + write.replaceAll('/etc/caddy/Caddyfile', file) + 'write_caddyfile'], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     // The part for port 443 replaces the general one there: it has to say it too.
-    const parts = readFileSync(file, 'utf8').match(/^  servers.*\{\n    timeouts \{\n      idle .+$/gm);
+    const config = readFileSync(file, 'utf8');
+    assert.equal(config.match(/protocols h1/g)?.length ?? 0, emergency ? relay + 1 : 0);
+    const parts = config.match(/^  servers.*\{\n    timeouts \{\n      idle .+$/gm);
     assert.deepEqual(parts.map(part => part.replace(/\s+/g, ' ').trim()),
       ['servers { timeouts { idle 1m', ...relay ? ['servers :443 { timeouts { idle 1m'] : []]);
+    assert.equal(config.match(/idle 1m\s+read_header 10s\s+}\s+max_header_size 64KB/g).length, relay + 1);
+    assert.match(config, /voice\.x \{\s+encode zstd gzip\s+reverse_proxy 127\.0\.0\.1:7880\s+}/);
+    assert.match(config, /test\.x \{\s+encode zstd gzip\s+reverse_proxy 127\.0\.0\.1:8081\s+}/);
+    const live = config.split('\nx {\n')[1].split('\n}\n')[0];
+    assert.match(live, /@other not path \/\s+encode @other zstd gzip/);
+    assert.match(live, /@front \{\s+path \/\s+method GET HEAD\s+file \{\s+root \/srv\/destinova\/live\/web\s+try_files \/home\.html/);
+    assert.match(live, /handle @front \{\s+root \* \/srv\/destinova\/live\/web\s+rewrite \* \/home\.html/);
+    assert.match(live, /X-Destinova-Home static\s+Cache-Control no-cache/);
+    assert.match(live, /file_server\s+}\s+reverse_proxy 127\.0\.0\.1:8080 \{\s+unhealthy_request_count 512/);
   }
 });
 
