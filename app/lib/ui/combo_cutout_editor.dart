@@ -11,7 +11,8 @@ import '../l10n/language.dart';
 import 'theme.dart';
 import 'media_download.dart';
 
-/// First frame for the cutout editor, at most 1200 pixels on its longest side.
+/// Keep a 2048 × 1152 marketplace screen at source resolution. Limit both the
+/// long side and the pixel count to bound the editor's working buffers.
 /// The caller owns the returned image.
 @visibleForTesting
 Future<ui.Image> decodeComboImage(Uint8List bytes) async {
@@ -20,7 +21,7 @@ Future<ui.Image> decodeComboImage(Uint8List bytes) async {
   final codec = await ui.instantiateImageCodecWithSize(
     await ui.ImmutableBuffer.fromUint8List(bytes),
     getTargetSize: (width, height) {
-      final scale = math.min(1.0, 1200 / math.max(width, height));
+      final scale = math.min(1.0, math.min(2048 / math.max(width, height), math.sqrt(2048 * 1152 / (width * height))));
       return ui.TargetImageSize(
         width: math.max(1, (scale * width).round()),
         height: math.max(1, (scale * height).round()),
@@ -56,12 +57,10 @@ Future<OutgoingPicture?> cutoutEditor(BuildContext context, Uint8List bytes) asy
       }
       rgba = (await original.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!.buffer.asUint8List();
     }
-    final mask = await compute(tiles.isEmpty ? comboMask : comboTileMask, (
-      width: original.width,
-      height: original.height,
-      rgba: rgba,
-    ));
+    final pixels = (width: original.width, height: original.height, rgba: rgba);
+    final mask = await compute(tiles.isEmpty ? comboMask : comboTileMask, pixels);
     if (mask != null) {
+      cleanComboEdges(pixels, mask);
       var x0 = original.width, y0 = original.height, x1 = 0, y1 = 0;
       for (int p = 0; p < mask.length; p++) {
         if (mask[p] > 0) {
@@ -72,8 +71,9 @@ Future<OutgoingPicture?> cutoutEditor(BuildContext context, Uint8List bytes) asy
           y1 = math.max(y1, y);
         }
         rgba[4 * p + 3] = mask[p];
-        // ImageDescriptor.raw takes premultiplied RGBA. Keep existing soft PNG edges.
-        if (mask[p] != 255) {
+        // Native raw descriptors use premultiplied RGBA. Flutter web wraps
+        // the pixels in a BMP, which expects straight color at soft edges.
+        if (!kIsWeb && mask[p] != 255) {
           for (int c = 0; c < 3; c++) {
             final i = p * 4 + c;
             rgba[i] = (rgba[i] * mask[p] + 127) ~/ 255;
@@ -436,7 +436,7 @@ class _Preview extends CustomPainter {
   final bool blank;
 
   void draw(Canvas canvas) {
-    if (!blank) canvas.drawImage(isolated ?? original, Offset.zero, Paint());
+    if (!blank) canvas.drawImage(isolated ?? original, Offset.zero, Paint()..filterQuality = FilterQuality.low);
     for (final s in strokes) {
       final paint = Paint()
         ..style = PaintingStyle.stroke
@@ -468,7 +468,9 @@ class _Preview extends CustomPainter {
         original,
         Rect.fromLTWH(0, 0, original.width.toDouble(), original.height.toDouble()),
         Offset.zero & size,
-        Paint()..color = const Color(0x55ffffff),
+        Paint()
+          ..color = const Color(0x55ffffff)
+          ..filterQuality = FilterQuality.low,
       );
     }
     canvas.saveLayer(Offset.zero & size, Paint());

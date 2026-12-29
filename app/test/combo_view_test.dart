@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:destinova/api.dart';
 import 'package:destinova/chat.dart';
@@ -67,14 +68,24 @@ void main() {
         .load();
   });
 
-  test('cutout uploads fit within 1200 pixels without stretching or enlarging', () async {
+  test('cutout uploads preserve market detail while bounding dimensions and pixel count', () async {
     for (final (width, height, expected) in [
-      (2400, 360, (1200, 180)),
-      (180, 1600, (135, 1200)),
+      (2048, 1149, (2048, 1149)),
+      (2400, 300, (2048, 256)),
+      (180, 1600, (180, 1600)),
+      (1600, 1600, (1536, 1536)),
       (105, 87, (105, 87)),
     ]) {
-      final source = img.Image(width: width, height: height);
-      final image = await decodeComboImage(img.encodePng(source));
+      // Let the engine encode large fixtures. A per-pixel Dart PNG encoder
+      // takes longer than the browser test timeout in debug mode.
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(const Color(0xff97a5b6), BlendMode.src);
+      final picture = recorder.endRecording();
+      final source = await picture.toImage(width, height);
+      picture.dispose();
+      final png = await source.toByteData(format: ui.ImageByteFormat.png);
+      source.dispose();
+      final image = await decodeComboImage(png!.buffer.asUint8List());
       try {
         expect((image.width, image.height), expected);
       } finally {
@@ -163,6 +174,8 @@ void main() {
       final background = grid ? img.ColorRgb8(29, 36, 41) : img.ColorRgb8(125, 132, 147);
       img.fill(source, color: background);
       img.fillRect(source, x1: 35, y1: 45, x2: 124, y2: 84, color: img.ColorRgb8(32, 220, 75));
+      final blend = grid ? img.ColorRgb8(31, 128, 58) : img.ColorRgb8(79, 176, 111);
+      img.fillRect(source, x1: 35, y1: 52, x2: 35, y2: 78, color: blend);
       img.fillRect(source, x1: 91, y1: 58, x2: 108, y2: 72, color: background);
       final market = img.Image(width: 354, height: 160);
       if (grid) {
@@ -230,6 +243,9 @@ void main() {
       expect(decoded.getPixel(66, 22).a, 0);
       expect(decoded.getPixel(21, 22).a, 255);
       expect(decoded.getPixel(21, 22).g, 220);
+      final edge = decoded.getPixel(2, 22);
+      expect(edge.a, inInclusiveRange(120, 136));
+      expect(edge.g, closeTo(220, 2), reason: 'edge should retain glove color without a dark or gray halo');
     });
   }
 }

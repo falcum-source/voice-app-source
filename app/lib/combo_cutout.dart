@@ -153,14 +153,16 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
       m.n++;
       final col = (x - left) * 6 ~/ dx, row = (y - top) * 5 ~/ dy;
       m.tiles |= 1 << (row * 6 + col);
+      if (x - left < dx ~/ 16 || right - x <= dx ~/ 16 || y - top < dy ~/ 16 || bottom - y <= dy ~/ 16) {
+        m.border++;
+      }
       if (col == 0) m.sides |= 1;
       if (col == 5) m.sides |= 2;
       if (row == 0) m.sides |= 4;
       if (row == 4) m.sides |= 8;
     }
   }
-  // A single finger can span many cells but reach just one side of the
-  // panel. Learn dark card colors only when they recur on multiple sides.
+  // A single finger can span many cells but reach just one side of the panel.
   final palette = hist.values.where((m) => m.spread >= 5 && m.sides != 0 && m.n * step * step > area * .003).toList()
     ..sort((a, b) => b.n.compareTo(a.n));
   if (palette.isEmpty) return null;
@@ -179,6 +181,9 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
           return m.r < 88 && m.b - m.r >= 3 && m.b - m.r < 30 && m.g >= m.r && m.b >= m.g;
         }
         if (neutral) {
+          // A glove can reach two outer cells. Look for actual border
+          // samples, or a broad central watermark on the reward screen.
+          if (m.border * step * step < area * .001 && (market || !m.multipleSides || m.spread < 10)) return false;
           return m.r > 92 && m.r < 190 && m.b - m.r >= -4 && m.b - m.r <= 48 && (2 * m.g - m.r - m.b).abs() < 15;
         }
         return m.spread >= 12;
@@ -226,15 +231,18 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
     return dr.abs() < 38 && dg.abs() < 32 && db.abs() < 26 && (dr - dg).abs() < 18 && (dg - db).abs() < 19;
   }
 
-  // Build a binary candidate map. Keep holes (rings, finger gaps) as background
-  // even where they are completely enclosed by the subject.
+  // Keep the panel visible through rings and finger gaps, even when enclosed.
+  // For gray panels, distinguish good matches from uncertain ones. Gray cloth
+  // and steel can be close to the backdrop without actually being part of it.
+  final queue = Int32List(area);
+  const nearPanel = 1, shadow = 2;
+  final backgroundLimit = neutral ? 58 : (darkScene ? 82 : 208);
+  final rewardShadows = neutral && !market && palette.first.b - palette.first.r <= 24;
+  var end = 0;
   for (var y = top; y < bottom; y++) {
     for (var x = left; x < right; x++) {
       final p = y * w + x, i = p * 4;
       final r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
-      if (neutral && r >= 89 && r <= 182 && b - r >= -2 && b - r <= (market ? 50 : 30) && (g * 2 - b - r).abs() < 12) {
-        continue;
-      }
       if (strip) {
         if (!onGradient(x, y, i)) mask[p] = 255;
         continue;
@@ -253,12 +261,41 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
         final d = dr * dr + dg * dg + db * db + (dr - db) * (dr - db) + (dg - db) * (dg - db);
         if (d < nearest) nearest = d;
       }
-      if (nearest < (darkScene ? 82 : 208)) continue;
+      if (nearest < backgroundLimit) {
+        if (neutral) queue[end++] = p;
+        continue;
+      }
       mask[p] = 255;
+      if (neutral && nearest < 208) {
+        mask[p] = nearPanel;
+      } else if (rewardShadows && r >= 80 && r <= 182 && b - r >= -2 && b - r <= 30 && (g * 2 - b - r).abs() < 12) {
+        mask[p] = shadow;
+      }
+    }
+  }
+  if (neutral) {
+    // Follow gentle color changes away from known panel pixels. A sharp edge
+    // stops the flood before it eats into a glove or the side of a blade.
+    void visit(int p, int q) {
+      if (mask[q] == 0 || mask[q] == 255) return;
+      final limit = mask[q] == nearPanel ? 10 : 3;
+      for (var c = 0; c < 3; c++) {
+        if ((rgb[4 * p + c] - rgb[4 * q + c]).abs() > limit) return;
+      }
+      mask[q] = 0;
+      queue[end++] = q;
+    }
+
+    for (var head = 0; head < end; head++) {
+      final p = queue[head], x = p % w;
+      if (x > left) visit(p, p - 1);
+      if (x + 1 < right) visit(p, p + 1);
+      if (p >= (top + 1) * w) visit(p, p - w);
+      if (p < (bottom - 1) * w) visit(p, p + w);
     }
   }
   if (strip) _removeEquippedLabel(image, mask, left, right, bottom);
-  final labels = Int32List(mask.length), queue = Int32List(area);
+  final labels = Int32List(mask.length);
   var label = 0, best = 0;
   double score = 0;
   // Tiny dots, borders, prices and text are separate components. Score large,
@@ -304,7 +341,10 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
   for (var y = math.max(1, top); y < math.min(bottom, h - 1); y++) {
     for (var x = math.max(1, left); x < math.min(right, w - 1); x++) {
       final p = y * w + x;
-      if (mask[p] != 0) continue;
+      if (mask[p] != 0) {
+        filled[p] = _edgeAlpha(mask, rgb, p, w);
+        continue;
+      }
       final neighbors =
           mask[p - 1] +
           mask[p + 1] +
@@ -318,6 +358,57 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
     }
   }
   return filled;
+}
+
+// Work only on the one-pixel silhouette. Use the transition between the
+// adjacent background and interior colors to recover blended edge coverage.
+// Where the colors don't line up, soften stair steps but keep straight edges.
+int _edgeAlpha(Uint8List mask, Uint8List rgb, int p, int w) {
+  final left = mask[p - 1], right = mask[p + 1], up = mask[p - w], down = mask[p + w];
+  if (left + right + up + down == 4 * 255) return 255;
+  final step = _inwardStep(mask, p, w);
+  final fallback = left + right + up + down <= 2 * 255 ? 192 : 255;
+  if (step == 0 || mask[p + step] == 0 || mask[p - step] != 0) return fallback;
+  final inside = 4 * (p + step), outside = 4 * (p - step);
+  int contrast = 0, projection = 0, distance = 0;
+  for (int c = 0; c < 3; c++) {
+    final delta = rgb[inside + c] - rgb[outside + c], value = rgb[4 * p + c] - rgb[outside + c];
+    contrast += delta * delta;
+    projection += delta * value;
+    distance += value * value;
+  }
+  if (contrast < 900 ||
+      projection < 0 ||
+      projection >= contrast ||
+      distance - projection * projection / contrast > 400) {
+    return fallback;
+  }
+  return (255 * projection / contrast).round().clamp(16, fallback);
+}
+
+int _inwardStep(Uint8List mask, int p, int w) {
+  int present(int q) => mask[q] == 0 ? 0 : 1;
+  return present(p + 1) - present(p - 1) + w * (present(p + w) - present(p - w));
+}
+
+/// Remove the old panel tint from newly translucent pixels. Borrow color
+/// only from a fully opaque neighbor, so the result is independent of scan
+/// order. Existing transparent PNGs keep their own colors and coverage.
+void cleanComboEdges(ComboPixels image, Uint8List mask) {
+  final w = image.width, rgb = image.rgba;
+  for (int p = w + 1; p < mask.length - w - 1; p++) {
+    final alpha = mask[p];
+    if (alpha == 0 || alpha == 255 || rgb[4 * p + 3] != 255 || p % w == 0 || p % w == w - 1) continue;
+    final step = _inwardStep(mask, p, w);
+    if (step == 0 || mask[p + step] != 255 || mask[p - step] != 0) continue;
+    // Only unmix edges where the original color agrees with this coverage.
+    bool blended = true;
+    for (int c = 0; c < 3; c++) {
+      final expected = rgb[4 * (p + step) + c] * alpha + rgb[4 * (p - step) + c] * (255 - alpha);
+      if ((expected - 255 * rgb[p * 4 + c]).abs() > 255 * 16) blended = false;
+    }
+    if (blended) rgb.setRange(p * 4, p * 4 + 3, rgb, (p + step) * 4);
+  }
 }
 
 // Only mask an equipped badge when there is a broad, dark, straight band
@@ -364,7 +455,7 @@ void _removeEquippedLabel(ComboPixels image, Uint8List mask, int left, int right
 }
 
 class _Mode {
-  int n = 0, r = 0, g = 0, b = 0, tiles = 0, sides = 0;
+  int n = 0, r = 0, g = 0, b = 0, tiles = 0, sides = 0, border = 0;
   bool get multipleSides => (sides & (sides - 1)) != 0;
   int get spread {
     var bits = tiles, count = 0;

@@ -66,6 +66,43 @@ void main() {
       ..rect(25, 314, 278, 340, 0xf2bc22);
     frame.check([(71, 145), (180, 140), (280, 153)], [(190, 157), (416, 145), (65, 18), (144, 325)]);
   });
+  test('gray glove fabric and shaded fingertips survive a blue-gray marketplace panel', () {
+    const panel = 0x97a5b6;
+    final frame = _Frame(640, 360, panel)
+      ..rect(352, 88, 448, 250, 0x323336)
+      ..rect(96, 142, 194, 242, 0x94d112)
+      ..rect(102, 150, 164, 221, 0x888a8c)
+      ..rect(125, 178, 152, 195, panel)
+      // The same slightly off-panel color occurs on fabric and as a
+      // highlight running across the background between the fingers.
+      ..rect(115, 199, 144, 209, 0x9aa5b2)
+      ..rect(206, 145, 276, 155, 0x9aa5b2)
+      ..rect(166, 115, 194, 182, 0x888a8c)
+      ..rect(178, 115, 261, 140, 0xa2a3a4)
+      ..rect(191, 157, 268, 181, 0x6e7377)
+      ..rect(215, 164, 256, 169, 0x8e9193);
+    final mask = comboMask(frame.pixels)!;
+    for (final (x, y) in [(108, 160), (131, 203), (176, 119), (251, 129), (211, 176), (229, 167)]) {
+      expect(mask[y * 640 + x], 255, reason: 'cut through fabric at ($x, $y)');
+    }
+    for (final (x, y) in [(130, 182), (230, 151), (394, 145)]) {
+      expect(mask[y * 640 + x], 0, reason: 'filled glove gap or included buyers at ($x, $y)');
+    }
+  });
+  test('soften blended silhouette pixels without blurring the glove or filling a ring', () {
+    const panel = 0x96a6b6;
+    final frame = _Frame(240, 240, panel)
+      ..rect(50, 70, 180, 162, 0x22da46)
+      ..rect(49, 80, 50, 146, 0x5cc07e)
+      ..rect(97, 90, 110, 108, panel);
+    final mask = comboMask(frame.pixels)!;
+    expect(mask[120 * 240 + 48], 0);
+    expect(mask[120 * 240 + 49], inInclusiveRange(115, 140));
+    expect(mask[120 * 240 + 50], 255);
+    expect(mask[100 * 240 + 102], 0);
+    expect(mask[120 * 240 + 179], 255);
+    expect(mask[70 * 240 + 50], inExclusiveRange(128, 255));
+  });
   test('a marketplace tile removes dark dots and the price without swallowing the graphite handle', () {
     final frame = _Frame(250, 230, 0x98aabb)..rect(7, 6, 238, 215, 0x21282c);
     for (int x = 12; x < 235; x += 5) {
