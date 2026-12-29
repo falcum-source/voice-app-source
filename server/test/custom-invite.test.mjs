@@ -1,4 +1,4 @@
-// Custom invite links (destinovacall.com/MYSERVER): site admin review.
+// Custom invite links (destinovacall.com/myserver): site admin review.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../app.mjs';
@@ -46,7 +46,7 @@ test('only admins set a custom invite link, and it works like any other', async 
   const original = (await api('POST', path, { token: ana.token })).body.inviteCode;
   assert.equal((await api('POST', '/api/groups/join', { token: boss.token, body: { code: original } })).status, 200);
   assert.equal((await api('POST', path, { token: boss.token })).status, 403);
-  assert.equal((await api('POST', path, custom)).body.inviteCode, 'HERSERVER');
+  assert.equal((await api('POST', path, custom)).body.inviteCode, 'herserver');
   assert.equal((await api('GET', '/api/invites/herserver', { token: ben.token })).body.invite.groupId, hers.id);
   // The link already shared still works next to the custom one.
   assert.equal((await api('GET', `/api/invites/${original}`, { token: ben.token })).body.invite.groupId, hers.id);
@@ -54,7 +54,7 @@ test('only admins set a custom invite link, and it works like any other', async 
   const fresh = (await api('POST', path, { token: ana.token })).body.inviteCode;
   assert.notEqual(fresh, original);
   assert.equal((await api('GET', '/api/invites/herserver', { token: ben.token })).body.invite.groupId, hers.id);
-  assert.equal((await api('GET', `/api/groups/${hers.id}`, { token: ana.token })).body.group.inviteCode, 'HERSERVER');
+  assert.equal((await api('GET', `/api/groups/${hers.id}`, { token: ana.token })).body.group.inviteCode, 'herserver');
   // A custom link can't take over another server's existing link.
   const mineCode = (await api('GET', `/api/groups/${mine.id}`, { token: boss.token })).body.group.inviteCode;
   assert.equal((await api('POST', path, { token: boss.token, body: { code: mineCode } })).status, 409);
@@ -63,7 +63,7 @@ test('only admins set a custom invite link, and it works like any other', async 
   assert.equal((await api('POST', `/api/groups/${mine.id}/invite`, { token: boss.token, body: { code: 'ab' } })).status, 400);
   const set = await api('POST', `/api/groups/${mine.id}/invite`, { token: boss.token, body: { code: 'my-server' } });
   assert.equal(set.status, 200);
-  assert.equal(set.body.inviteCode, 'MYSERVER');
+  assert.equal(set.body.inviteCode, 'myserver');
 
   // One of the site's own pages.
   for (const code of ['shop', 'Down-load', 'API']) {
@@ -109,9 +109,9 @@ test('100 members unlock a managed request, only site moderation can activate it
   add(member.id);
   assert.equal((await request(member)).status, 403);
   assert.equal((await request(owner, 'ab')).status, 400);
-  assert.equal((await request(owner)).body.pendingInvite, 'OURPLACE');
+  assert.equal((await request(owner)).body.pendingInvite, 'ourplace');
   assert.equal((await request(owner)).status, 409);
-  assert.equal((await api('GET', path, owner)).body.group.pendingInvite, 'OURPLACE');
+  assert.equal((await api('GET', path, owner)).body.group.pendingInvite, 'ourplace');
   assert.equal((await api('GET', path, owner)).body.group.inviteCode, group.inviteCode);
   assert.equal((await api('GET', queue, owner)).status, 403);
   const [first] = await pending();
@@ -124,7 +124,7 @@ test('100 members unlock a managed request, only site moderation can activate it
   assert.equal((await request(owner)).status, 200);
   assert.equal((await review(admin, first.id, true)).status, 404);
   const [second] = await pending();
-  assert.equal((await review(admin, second.id, true)).body.inviteCode, 'OURPLACE');
+  assert.equal((await review(admin, second.id, true)).body.inviteCode, 'ourplace');
   assert.deepEqual(await pending(), []);
   for (const code of ['OURPLACE', group.inviteCode]) {
     assert.equal((await api('GET', '/api/invites/' + code, member)).body.invite.groupId, group.id);
@@ -136,6 +136,6 @@ test('100 members unlock a managed request, only site moderation can activate it
   const other = (await api('POST', '/api/groups', { token: admin.token, body: { name: 'Another' } })).body.group;
   assert.equal((await api('POST', '/api/groups/' + other.id + '/invite', { token: admin.token, body: { code: 'later' } })).status, 200);
   assert.equal((await review(admin, third.id, true)).status, 409);
-  assert.equal((await api('GET', path, owner)).body.group.inviteCode, 'OURPLACE');
+  assert.equal((await api('GET', path, owner)).body.group.inviteCode, 'ourplace');
   assert.equal((await review(admin, third.id, false)).status, 200);
 });

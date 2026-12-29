@@ -16,16 +16,22 @@ export const LINK_PATHS = ['/invite/*', '/add/*'];
 // iPhones can't be told which version of the app to open, and the ones before it would open on nothing. Until then
 // it opens in Safari, which asks "Join …?" itself. The first Build run made with short links in the app:
 export const IOS_SHORT_LINKS_BUILD = 2453;
-// Codes are written in capitals and the site's own pages aren't, so those stay in Safari. The first match counts.
-const SHORT_COMPONENTS = [{ '/': '/*/*', exclude: true }, { '/': '/$(upper)??*' }, { '/': '/$(digit)??*' }];
 
 // The site's own addresses (and ones it may get), never read as a short invite link /CODE. A server that already has one
-// of these as its code keeps its /invite/CODE link. The apps have the same list (app/lib/incoming_links.dart).
+// of these as its code keeps its /invite/CODE link. The apps have the same list (app/lib/incoming_links.dart), and
+// Android's manifest is made from it (tools/android-invite-paths.mjs).
 export const RESERVED_PATHS = new Set([
   'about', 'account', 'add', 'admin', 'api', 'app', 'assets', 'blog', 'canvaskit', 'contact', 'docs', 'download',
   'downloads', 'faq', 'features', 'gif', 'help', 'home', 'icons', 'index', 'invite', 'legal', 'login', 'news', 'noise',
   'pay', 'privacy', 'register', 'rules', 'settings', 'shop', 'signin', 'signup', 'status', 'support', 'terms', 'watch',
 ]);
+
+// What the iPhone opens in the app then: the first match counts, so files and the site's pages, which stay in Safari, first.
+const SHORT_COMPONENTS = [
+  ...['/*/*', '/*.*', '/*-*'].map(path => ({ '/': path, exclude: true })),
+  ...[...RESERVED_PATHS].map(page => ({ '/': `/${page}`, exclude: true, caseSensitive: false })),
+  { '/': '/???*' },
+];
 
 /** Whether /[code] is a short invite link: 3 to 32 letters or digits, and not one of the site's own pages. */
 export const isShortInvite = code => /^[a-z0-9]{3,32}$/i.test(code) && !RESERVED_PATHS.has(code.toLowerCase());

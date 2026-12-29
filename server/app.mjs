@@ -124,6 +124,10 @@ const codeOf = (value, kind = 'invite') => {
   return (fromLink ?? raw).toUpperCase().replace(/[^A-Z0-9]/g, '');
 };
 
+// The code a server's invite link shows: its custom one in small letters, else the random one in capitals. Both are
+// kept in capitals, and any case works.
+const shownInvite = group => group.custom_code?.toLowerCase() ?? group.invite_code;
+
 const text = (value, { min = 1, max, name }) => {
   const clean = String(value ?? '').trim().replace(/\s+/g, ' ');
   if (clean.length < min || clean.length > max) fail(400, `${name} must be ${min}–${max} characters.`);
@@ -1737,7 +1741,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     const isOwner = group.owner_id === viewerId;
     const iconAt = eq.iconAt.get(group.id)?.updated_at;
     const bannerAt = eq.bannerAt.get(group.id)?.updated_at;
-    return { id: group.id, name: group.name, ownerId: group.owner_id, isOwner, inviteCode: group.custom_code ?? group.invite_code, rooms,
+    return { id: group.id, name: group.name, ownerId: group.owner_id, isOwner, inviteCode: shownInvite(group), rooms,
       permissions: [...mine.perms],
       // Whether you can use @everyone and @here, and mention roles that don't let just anyone.
       ...((mine.perms.has('mention_everyone') || Boolean(settings?.everyone_mentions)) && { canMentionEveryone: true }),
@@ -1749,7 +1753,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
       categories: q.categories.all(group.id).filter(c => chat.seesPlace(c, group, viewerId, snapshot) || roomRows.some(room => room.category_id === c.id))
         .map(c => ({ id: c.id, name: c.name, ...(managing && { viewRoles: chat.viewRolesOf(c, group.id) }) })),
       ...(mine.perms.has('manage_server') && { settings: settingsJson(group.id),
-        pendingInvite: q.pendingInvite.get(group.id)?.code }),
+        pendingInvite: q.pendingInvite.get(group.id)?.code.toLowerCase() }),
       // The server's onboarding (apps from before ignore it).
       ...onboardingOf(group, viewerId, mine.perms),
       emojis: eq.list.all(group.id).map(e => ({ id: e.id, name: e.name })),
@@ -3611,7 +3615,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     const iconAt = eq.iconAt.get(group.id)?.updated_at;
     const bannerAt = eq.bannerAt.get(group.id)?.updated_at;
     const members = q.members.all(group.id);
-    return { invite: { code: group.custom_code ?? group.invite_code, groupId: group.id, name: group.name, members: members.length,
+    return { invite: { code: shownInvite(group), groupId: group.id, name: group.name, members: members.length,
       online: members.filter(m => statusOf(m.id, m.status) !== 'offline').length,
       button: inviteButtonOf(rq.settings.get(group.id)),
       joined: Boolean(q.member.get(group.id, req.user.id)),
@@ -3674,13 +3678,13 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
   }
 
   function setCustomInvite(group, req, code) {
-    if (code === group.custom_code) return { inviteCode: code };
+    if (code === group.custom_code) return { inviteCode: code.toLowerCase() };
     if (q.codeTaken.get(code)) fail(409, 'That link is already taken.');
     q.setCustomInvite.run(code, group.id);
     q.clearInviteRequest.run(group.id);
-    audit(group, req, `set the invite link to ${code}`);
+    audit(group, req, `set the invite link to ${code.toLowerCase()}`);
     groupChanged(group.id);
-    return { inviteCode: code };
+    return { inviteCode: code.toLowerCase() };
   }
 
   app.post('/api/groups/:groupId/invite-request', auth, route(req => {
@@ -3692,12 +3696,12 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     db.prepare('INSERT INTO invite_requests (id, group_id, user_id, code, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(randomUUID(), group.id, req.user.id, code, now());
     groupChanged(group.id);
-    return { pendingInvite: code };
+    return { pendingInvite: code.toLowerCase() };
   }));
 
   app.get('/api/admin/invite-requests', auth, route(req => {
     if (!moderation.isAdmin(req.user)) fail(403, 'Admins only.');
-    return { requests: db.prepare(`SELECT r.id, r.code, g.name, u.username,
+    return { requests: db.prepare(`SELECT r.id, lower(r.code) AS code, g.name, u.username,
       (SELECT COUNT(*) FROM members WHERE group_id = g.id) AS members
       FROM invite_requests r JOIN groups g ON g.id = r.group_id JOIN users u ON u.id = r.user_id
       ORDER BY r.created_at`).all() };
@@ -3715,7 +3719,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     }
     if (req.body?.approve !== false) fail(400, 'Approve or decline the request.');
     q.clearInviteRequest.run(group.id);
-    audit(group, req, `declined the custom link ${request.code}`);
+    audit(group, req, `declined the custom link ${request.code.toLowerCase()}`);
     groupChanged(group.id);
     return { declined: true };
   }));
@@ -7139,7 +7143,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
       // The title "You're invited to …", and as the picture the app's invite card (banner, picture, name, counts, Join
       // button) where the server can draw it, else the banner alone.
       const bannerAt = group && eq.bannerAt.get(group.id)?.updated_at;
-      const base = group && `https://${req.get('host')}/invite/${encodeURIComponent(group.custom_code ?? group.invite_code)}`;
+      const base = group && `https://${req.get('host')}/invite/${encodeURIComponent(shownInvite(group))}`;
       const image = group && (canDrawCards()
         ? `${base}/card?v=${drawCard(group).version}`
         : bannerAt && `${base}/banner?v=${bannerAt.toString(36)}`);

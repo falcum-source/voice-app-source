@@ -216,9 +216,9 @@ test('Supporter includes the current shop, optional badge and reviewed small-ser
   await call('POST', '/api/groups/join', t, { code: other.inviteCode });
   assert.equal((await call('POST', '/api/groups/' + other.id + '/invite-request', t, { code: 'small' })).status, 403);
   assert.equal((await call('POST', path + '/invite', t, { code: 'small' })).status, 403);
-  assert.equal((await request('small')).body.pendingInvite, 'SMALL');
+  assert.equal((await request('small')).body.pendingInvite, 'small');
   assert.equal((await request('again')).status, 409);
-  assert.equal((await approve()).body.inviteCode, 'SMALL');
+  assert.equal((await approve()).body.inviteCode, 'small');
   await badge(true);
   assert.equal((await request('second')).status, 200);
   await call('PUT', feature, admin.token, { state: 'off' });

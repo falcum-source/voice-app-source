@@ -88,8 +88,17 @@ test('short links open the iPhone app only once a build that knows them is out f
   const old = [{ '/': '/invite/*' }, { '/': '/add/*' }];
   assert.deepEqual(await components({ build: IOS_SHORT_LINKS_BUILD - 1 }), old);
   assert.deepEqual(await components({ build: IOS_SHORT_LINKS_BUILD, held: true }), old);
-  assert.deepEqual(await components({ build: IOS_SHORT_LINKS_BUILD }),
-    [...old, { '/': '/*/*', exclude: true }, { '/': '/$(upper)??*' }, { '/': '/$(digit)??*' }]);
+  const now = await components({ build: IOS_SHORT_LINKS_BUILD });
+  assert.deepEqual(now.slice(0, 2), old);
+  // As iPhones read them: the first that matches the address decides.
+  const opens = path => {
+    const hit = now.find(c => new RegExp('^' + c['/'].replace(/[.]/g, '\\.').replace(/[*]/g, '.*').replace(/[?]/g, '.') + '$',
+      c.caseSensitive === false ? 'i' : '').test(path));
+    return Boolean(hit && !hit.exclude);
+  };
+  for (const path of ['/invite/ABC', '/add/ABCD', '/ABCD2345', '/myserver', '/com', '/shops']) assert.equal(opens(path), true, path);
+  for (const path of ['/', '/ab', '/shop', '/Shop', '/site.css', '/spotify-auth', '/downloads/x', ...[...RESERVED_PATHS].map(p => `/${p}`)])
+    assert.equal(opens(path), false, path);
 });
 
 test('apple-app-site-association has no app without a valid team ID', async () => {
