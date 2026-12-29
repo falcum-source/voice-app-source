@@ -1,4 +1,4 @@
-// Custom invite links (destinovacall.com/invite/MYSERVER): site admin review.
+// Custom invite links (destinovacall.com/MYSERVER): site admin review.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../app.mjs';
@@ -65,6 +65,11 @@ test('only admins set a custom invite link, and it works like any other', async 
   assert.equal(set.status, 200);
   assert.equal(set.body.inviteCode, 'MYSERVER');
 
+  // One of the site's own pages.
+  for (const code of ['shop', 'Down-load', 'API']) {
+    assert.equal((await api('POST', `/api/groups/${mine.id}/invite`, { token: boss.token, body: { code } })).status, 409);
+  }
+
   // Taken by another server.
   const other = (await api('POST', '/api/groups', { token: boss.token, body: { name: 'Other' } })).body.group;
   assert.equal((await api('POST', `/api/groups/${other.id}/invite`, { token: boss.token, body: { code: 'MyServer' } })).status, 409);
@@ -75,6 +80,13 @@ test('only admins set a custom invite link, and it works like any other', async 
   const joined = await api('POST', '/api/groups/join', { token: ben.token, body: { code: 'https://destinovacall.com/invite/myserver' } });
   assert.equal(joined.status, 200);
   assert.equal(joined.body.group.id, mine.id);
+  // The short link too, however it's pasted.
+  for (const code of ['https://destinovacall.com/MYSERVER', 'destinovacall.com/myserver/', 'https://destinovacall.com/MYSERVER?x=1#y']) {
+    assert.equal((await api('POST', '/api/groups/join', { token: ben.token, body: { code } })).body.group?.id, mine.id, code);
+  }
+  for (const code of ['https://destinovacall.com/shop', 'https://destinovacall.com/add/MYSERVER', 'https://destinovacall.com/x/MYSERVER']) {
+    assert.equal((await api('POST', '/api/groups/join', { token: ben.token, body: { code } })).status, 404, code);
+  }
 });
 
 test('100 members unlock a managed request, only site moderation can activate it', async () => {

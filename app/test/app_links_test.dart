@@ -117,6 +117,34 @@ void main() {
     expect(appLinkParts('destinova://invite/COM'), ('invite', 'COM'));
   });
 
+  test('short invite links (…/CODE) are invites, the site’s own pages are not', () {
+    final api = _Api();
+    expect(inviteLinkOf(api, 'LINKCODE'), '${api.baseUrl}/LINKCODE');
+    for (final url in ['https://destinovacall.com/COM', 'destinovacall.com/com/', 'https://www.destinovacall.com/COM?x=1']) {
+      expect(appLinkOf(url, api)?.invite, isTrue, reason: url);
+    }
+    expect(appLinkParts('/ABCD2345'), ('invite', 'ABCD2345'));
+    // A code that is also a page keeps the long link.
+    expect(inviteLinkOf(api, 'SHOP'), '${api.baseUrl}/invite/SHOP');
+    expect(appLinkOf(inviteLinkOf(api, 'SHOP'), api), (invite: true, code: 'SHOP'));
+    for (final url in [
+      'https://destinovacall.com',
+      'https://destinovacall.com/app',
+      'https://destinovacall.com/Shop',
+      'https://destinovacall.com/invite',
+      'https://destinovacall.com/site.css',
+      'https://destinovacall.com/spotify-auth',
+      'https://destinovacall.com/ab',
+      'https://other.example.com/ABCD2345',
+      'ABCD2345',
+      'destinova://ABCD2345',
+      '//ABCD2345',
+    ]) {
+      expect(appLinkParts(url), isNull, reason: url);
+      expect(appLinkOf(url, api), isNull, reason: url);
+    }
+  });
+
   test('malformed and unrelated URLs do not become app links', () {
     final api = _Api();
     for (final url in [

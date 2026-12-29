@@ -1,4 +1,4 @@
-// Invite links (/invite/CODE) and friend links (/add/CODE) open the app when it's installed, instead of the website.
+// Invite links (/CODE, and the older /invite/CODE) and friend links (/add/CODE) open the app when it's installed, instead of the website.
 // Android only opens them in the app when this site vouches for it (App Links: /.well-known/assetlinks.json, with the
 // fingerprint of the key the APK is signed with), and the iPhone the same way (Universal Links:
 // /.well-known/apple-app-site-association, with the Apple team and the app's bundle ID). The Windows app has its own
@@ -10,7 +10,21 @@ import { readFileSync } from 'node:fs';
 // com.falcum.destinova until Dec 2026: kept for the copies still installed under that id.
 export const ANDROID_PACKAGES = ['com.destinovacall.app', 'com.destinovacall.app.test', 'com.falcum.destinova', 'com.falcum.destinova.test'];
 export const IOS_BUNDLE_ID = 'com.destinovacall.app';
+// The iPhone app opens these. Not the short /CODE yet: iPhones can't be told which version of the app to open, and the
+// versions before short links would open on nothing. Until everyone has one that knows them, they open in Safari,
+// which asks "Join …?" itself.
 export const LINK_PATHS = ['/invite/*', '/add/*'];
+
+// The site's own addresses (and ones it may get), never read as a short invite link /CODE. A server that already has one
+// of these as its code keeps its /invite/CODE link. The apps have the same list (app/lib/incoming_links.dart).
+export const RESERVED_PATHS = new Set([
+  'about', 'account', 'add', 'admin', 'api', 'app', 'assets', 'blog', 'canvaskit', 'contact', 'docs', 'download',
+  'downloads', 'faq', 'features', 'gif', 'help', 'home', 'icons', 'index', 'invite', 'legal', 'login', 'news', 'noise',
+  'pay', 'privacy', 'register', 'rules', 'settings', 'shop', 'signin', 'signup', 'status', 'support', 'terms', 'watch',
+]);
+
+/** Whether /[code] is a short invite link: 3 to 32 letters or digits, and not one of the site's own pages. */
+export const isShortInvite = code => /^[a-z0-9]{3,32}$/i.test(code) && !RESERVED_PATHS.has(code.toLowerCase());
 
 /** "ab:cd:…" or "ABCD…" (64 hex digits) as Android writes it: "AB:CD:…"; null when it isn't one. */
 export function fingerprintOf(value) {

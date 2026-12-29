@@ -1,5 +1,5 @@
 // Invite and friend links that open the app from outside it: on Android and the iPhone a pressed
-// https://destinovacall.com/invite/CODE (or …/add/CODE) link opens the app instead of the browser (App Links and
+// https://destinovacall.com/CODE (or …/invite/CODE, …/add/CODE) link opens the app instead of the browser (App Links and
 // Universal Links, which Flutter hands over as a route); on Windows the website opens destinova://invite/CODE, which
 // the installer registers (windows/runner/links_windows.h; an app that's already open is given the link instead of a
 // second window opening). They wait here until the home screen takes them (signed in, see home_screen.dart).
@@ -81,7 +81,19 @@ class IncomingLinks with WidgetsBindingObserver {
   }
 }
 
-/// Whether [address] is an invite or friend link handed to the app: https://…/invite/CODE, a route /invite/CODE, or
+/// The site's own addresses (and ones it may get), never read as a short invite link (…/CODE). The same list as the
+/// server's (server/app-links.mjs).
+const reservedPaths = {
+  'about', 'account', 'add', 'admin', 'api', 'app', 'assets', 'blog', 'canvaskit', 'contact', 'docs', 'download', //
+  'downloads', 'faq', 'features', 'gif', 'help', 'home', 'icons', 'index', 'invite', 'legal', 'login', 'news', 'noise',
+  'pay', 'privacy', 'register', 'rules', 'settings', 'shop', 'signin', 'signup', 'status', 'support', 'terms', 'watch',
+};
+
+/// Whether [code] works as a short invite link (…/CODE): 3 to 32 letters or digits, and not one of the site's pages.
+bool isShortInvite(String code) =>
+    RegExp(r'^[A-Za-z0-9]{3,32}$').hasMatch(code) && !reservedPaths.contains(code.toLowerCase());
+
+/// Whether [address] is an invite or friend link handed to the app: https://…/CODE, https://…/invite/CODE, a route /invite/CODE, or
 /// destinova://invite/CODE (and the same with add).
 bool isAppLinkAddress(String address) => appLinkParts(address) != null;
 
@@ -116,6 +128,10 @@ bool isAppLinkAddress(String address) => appLinkParts(address) != null;
       if (uri.host.isNotEmpty) parts.insert(0, uri.host);
     } else if (uri.hasScheme || uri.hasAuthority) {
       return null;
+    }
+    // The short invite link: only as a web address or a route, not destinova://CODE.
+    if (parts.length == 1 && (uri.scheme == 'https' || uri.scheme == 'http' || text.startsWith('/'))) {
+      return isShortInvite(parts[0]) ? ('invite', parts[0]) : null;
     }
     if (parts.length != 2) return null;
     final kind = parts[0].toLowerCase();

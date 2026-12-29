@@ -79,7 +79,7 @@ class _ModerationScreenState extends State<ModerationScreen> {
             children: [
               for (final request in requests)
                 ListTile(
-                  title: Text('/invite/${request['code']}'),
+                  title: Text('/${request['code']}'),
                   subtitle: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

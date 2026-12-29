@@ -112,7 +112,7 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
-            <!-- Invite and friend links (https://destinovacall.com/invite/CODE, …/add/CODE) open the app instead of the
+            <!-- Invite and friend links (https://destinovacall.com/CODE, …/invite/CODE, …/add/CODE) open the app instead of the
                  browser (App Links: the site vouches for the app in /.well-known/assetlinks.json, see
                  server/app-links.mjs). linkHost is the test site for the test app (build.gradle.kts). Flutter hands
                  the link to the app (lib/incoming_links.dart). -->
@@ -122,6 +122,9 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="${linkHost}" android:pathPrefix="/invite/" />
                 <data android:scheme="https" android:host="${linkHost}" android:pathPrefix="/add/" />
+                <!-- The short invite link. Codes are written in capitals and the site's own pages aren't, so those
+                     still open in the browser. Older Androids that don't know this pattern open the link in the browser. -->
+                <data android:scheme="https" android:host="${linkHost}" android:pathAdvancedPattern="/[A-Z0-9]{3,32}" />
             </intent-filter>
             <meta-data android:name="flutter_deeplinking_enabled" android:value="true" />
         </activity>

@@ -34,7 +34,7 @@ import { createSpotify } from './spotify.mjs';
 import { fetchRoleIcon, fetchTemplate, planImport, templateCode } from './discord-import.mjs';
 import { shopPage } from './shop-page.mjs';
 import { legalRoutes } from './legal.mjs';
-import { appLinkRoutes } from './app-links.mjs';
+import { appLinkRoutes, isShortInvite, RESERVED_PATHS } from './app-links.mjs';
 import { canDrawCards, inviteCard } from './invite-card.mjs';
 import { createOutboundGuard } from './outbound.mjs';
 import { createModeration, userByName } from './moderation.mjs';
@@ -112,11 +112,15 @@ const hashBelowCost = stored => { const p = String(stored).split('$'); return p.
 // Invite codes people can read out loud: no 0/O or 1/I/L.
 const codeLetters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const inviteCode = (length = 8) => Array.from(randomBytes(length), byte => codeLetters[byte % codeLetters.length]).join('');
-// The code in an invite or friend link, or a code typed on its own: "https://destinovacall.com/invite/ABCD2345",
-// "destinovacall.com/add/…" or "abcd-2345".
+// The code in an invite or friend link, or a code typed on its own: "https://destinovacall.com/ABCD2345",
+// "destinovacall.com/invite/ABCD2345", "destinovacall.com/add/…" or "abcd-2345".
 const codeOf = (value, kind = 'invite') => {
   const raw = String(value ?? '').trim();
-  const fromLink = new RegExp(`/${kind}/([A-Za-z0-9-]+)`).exec(raw)?.[1];
+  let fromLink = new RegExp(`/${kind}/([A-Za-z0-9-]+)`).exec(raw)?.[1];
+  if (!fromLink && kind === 'invite') {
+    const short = /^(?:https?:\/\/)?[^/\s?#]+\.[^/\s?#]+\/([A-Za-z0-9]+)\/?(?:[?#].*)?$/i.exec(raw)?.[1];
+    if (short && isShortInvite(short)) fromLink = short;
+  }
   return (fromLink ?? raw).toUpperCase().replace(/[^A-Z0-9]/g, '');
 };
 
@@ -3662,6 +3666,8 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
   function customCode(value) {
     const code = codeOf(value);
     if (code.length < 3 || code.length > 32) fail(400, 'A custom link must be 3–32 letters or numbers.');
+    // It would be one of the site's own pages (destinovacall.com/shop).
+    if (RESERVED_PATHS.has(code.toLowerCase())) fail(409, 'That link is already taken.');
     return code;
   }
 
@@ -7126,7 +7132,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
       }
       return out;
     };
-    app.get('/invite/:code', (req, res) => {
+    const invitePage = (req, res) => {
       const group = q.groupByCode.get(codeOf(req.params.code));
       // The title "You're invited to …", and as the picture the app's invite card (banner, picture, name, counts, Join
       // button) where the server can draw it, else the banner alone.
@@ -7138,7 +7144,11 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
       res.set('cache-control', 'no-cache').type('html').send(group
         ? page(`You’re invited to ${group.name}`, null, image)
         : page('Destinova', 'This invite link doesn’t work anymore.'));
-    });
+    };
+    app.get('/invite/:code', invitePage);
+    // The short link, /CODE. The site's own pages, and codes no server has, go on to the routes below.
+    app.get('/:code', (req, res, next) =>
+      isShortInvite(req.params.code) && q.groupByCode.get(codeOf(req.params.code)) ? invitePage(req, res) : next());
     app.get('/add/:code', (req, res) => {
       const other = q.userByFriendCode.get(codeOf(req.params.code, 'add'));
       res.set('cache-control', 'no-cache').type('html').send(other

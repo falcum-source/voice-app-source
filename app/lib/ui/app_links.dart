@@ -1,4 +1,4 @@
-// Invite links (…/invite/CODE: join a server) and friend links (…/add/CODE: send that person a friend request).
+// Invite links (…/CODE, before Dec 2026 …/invite/CODE: join a server) and friend links (…/add/CODE: send that person a friend request).
 // Opened on the website, from a chat, or pasted into "Join a server", they ask first: "Join …?" / "Add … as a
 // friend?". In a chat they show as a card with the button on it, like Discord.
 import 'dart:async';
@@ -24,8 +24,9 @@ typedef AppLink = ({bool invite, String code});
 
 String _base(Api api) => api.baseUrl.replaceAll(RegExp(r'/+$'), '');
 
-/// The link that invites people to a server.
-String inviteLinkOf(Api api, String code) => '${_base(api)}/invite/$code';
+/// The link that invites people to a server: …/CODE, or …/invite/CODE for a code that's also one of the site's pages.
+String inviteLinkOf(Api api, String code) =>
+    code.isEmpty || isShortInvite(code) ? '${_base(api)}/$code' : '${_base(api)}/invite/$code';
 
 /// Your link that lets people send you a friend request.
 String friendLinkOf(Api api, String code) => '${_base(api)}/add/$code';
@@ -37,7 +38,7 @@ AppLink? appLinkOf(String url, Api api) {
   return parts == null ? null : (invite: parts.$1 == 'invite', code: parts.$2);
 }
 
-/// The invite or friend link the website was opened with (…/invite/CODE or …/add/CODE), or null.
+/// The invite or friend link the website was opened with (…/CODE, …/invite/CODE or …/add/CODE), or null.
 AppLink? startLink() {
   final address = Uri.tryParse(webAddress() ?? '');
   if (address == null || (address.scheme != 'https' && address.scheme != 'http') || address.host.isEmpty) return null;

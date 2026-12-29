@@ -2,11 +2,11 @@
 // apple-app-site-association.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../app.mjs';
-import { fingerprintOf } from '../app-links.mjs';
+import { fingerprintOf, RESERVED_PATHS } from '../app-links.mjs';
 import { openDatabase } from '../db.mjs';
 import { liveKit } from '../livekit.mjs';
 
@@ -86,4 +86,10 @@ test('apple-app-site-association has no app without a valid team ID', async () =
     const { applinks } = await (await fetch(`${base}/.well-known/apple-app-site-association`)).json();
     assert.deepEqual(applinks.details, []);
   }
+});
+
+test('the apps and the server agree on which addresses are pages, not short invite links', () => {
+  const dart = readFileSync(new URL('../../app/lib/incoming_links.dart', import.meta.url), 'utf8');
+  const list = /const reservedPaths = \{([^}]*)\}/.exec(dart)[1];
+  assert.deepEqual([...list.matchAll(/'([^']+)'/g)].map(m => m[1]), [...RESERVED_PATHS]);
 });

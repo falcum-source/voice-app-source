@@ -19,7 +19,8 @@ writeFileSync(join(webDir, 'index.html'), `<html><head>
   <meta property="og:image:height" content="512">
   <meta name="twitter:card" content="summary">
 </head></html>`);
-const server = createApp({ db: openDatabase(':memory:'), liveKit: liveKit({}), webDir, attemptsPerMinute: 1000 }).listen(0);
+const db = openDatabase(':memory:');
+const server = createApp({ db, liveKit: liveKit({}), webDir, attemptsPerMinute: 1000 }).listen(0);
 await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 after(() => { server.closeAllConnections(); server.close(); rmSync(webDir, { recursive: true, force: true }); });
@@ -96,6 +97,21 @@ test('servers can have a banner, shown on invites too', async () => {
   const g = (await api('DELETE', `/api/groups/${group.id}/banner`, { token: owner.token })).body.group;
   assert.equal(g.banner, undefined);
   assert.equal((await fetch(`${base}/api/groups/${group.id}/banner`, { headers: { authorization: 'Bearer ' + member.token } })).status, 404);
+});
+
+test('the short link (/CODE) is the same page as /invite/CODE, and the site’s pages stay its own', async () => {
+  const owner = await signup('shortowner');
+  const { group } = (await api('POST', '/api/groups', { token: owner.token, body: { name: 'Short server' } })).body;
+  const page = await (await fetch(`${base}/invite/${group.inviteCode}`)).text();
+  assert.match(page, /invited to Short server/);
+  assert.equal(await (await fetch(`${base}/${group.inviteCode}`)).text(), page);
+  assert.equal(await (await fetch(`${base}/${group.inviteCode.toLowerCase()}`)).text(), page);
+  // The site's pages stay its own, also for a server that had their name as its code before that was refused.
+  db.prepare("UPDATE groups SET custom_code = 'APP' WHERE id = ?").run(group.id);
+  assert.doesNotMatch(await (await fetch(`${base}/app`)).text(), /invited to/);
+  assert.match(await (await fetch(`${base}/invite/APP`)).text(), /invited to Short server/);
+  db.prepare('UPDATE groups SET custom_code = NULL WHERE id = ?').run(group.id);
+  assert.doesNotMatch(await (await fetch(`${base}/NOTACODE`)).text(), /invited to/);
 });
 
 test('a shared invite link shows the app’s invite card as its picture', { skip: !canDrawCards() && 'sharp isn’t installed' }, async () => {
