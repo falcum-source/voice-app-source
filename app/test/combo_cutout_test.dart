@@ -81,6 +81,33 @@ void main() {
     }
     frame.check([(34, 69), (90, 110), (198, 159)], [(27, 33), (123, 175), (22, 160)]);
   });
+  for (final fromGrid in [false, true]) {
+    test('a ${fromGrid ? "grid" : "standalone"} card keeps high fingertips, dark panels and the whole cuff', () {
+      const background = 0x20262b;
+      final frame = _Frame(410, 398, fromGrid ? background : 0x98a5b8);
+      if (!fromGrid) frame.rect(10, 10, 400, 388, background);
+      // The top finger reaches the same rows as the title. The wrist extends
+      // under the quantity's usual position. Neither is part of the UI.
+      frame
+        ..rect(23, 33, 155, 74, 0xff950a)
+        ..rect(96, 142, 240, 289, 0x9acc1b)
+        ..rect(152, 100, 232, 198, 0xabc919)
+        ..rect(195, 66, 286, 118, 0xa2c517)
+        ..rect(275, 62, 341, 91, 0xdad7c1)
+        ..rect(229, 145, 365, 174, 0x3c4651)
+        ..rect(132, 168, 182, 199, 0x13181f)
+        ..rect(45, 271, 191, 320, 0x547b0a)
+        ..rect(79, 313, 122, 346, 0x99cc22)
+        ..rect(176, 333, 254, 354, 0xffc300);
+      final mask = fromGrid ? comboTileMask(frame.pixels)! : comboMask(frame.pixels)!;
+      for (final (x, y) in [(336, 62), (345, 160), (150, 178), (181, 318), (105, 345)]) {
+        expect(mask[y * 410 + x], 255, reason: 'cut through glove at ($x, $y)');
+      }
+      for (final (x, y) in [(60, 53), (306, 120), (181, 340), (5, 394)]) {
+        expect(mask[y * 410 + x], 0, reason: 'kept UI or filled finger gap at ($x, $y)');
+      }
+    });
+  }
   for (final dark in [false, true]) {
     test('a ${dark ? "dark inspection screen" : "gray reward card"} excludes the emblem between fingers', () {
       final bg = dark ? 0x171e27 : 0x7d8995, emblem = dark ? 0x444649 : 0x9ca7b0;
@@ -122,6 +149,22 @@ void main() {
     frame.rect(321, 125, 373, 136, 0xba5946);
     frame.rect(150, 213, 330, 236, 0x0be586);
     frame.check([(98, 149), (228, 143), (356, 130)], [(201, 42), (236, 219), (77, 175), (378, 130)]);
+  });
+  test('inventory cuffs extend below the badge line when no label covers them', () {
+    final frame = _Frame(500, 300, 0x161d27)
+      ..rect(25, 16, 455, 268, 0xc47b39)
+      ..rect(64, 34, 400, 62, 0x422817)
+      ..rect(175, 105, 278, 226, 0x3c4651)
+      ..rect(268, 115, 368, 134, 0xb75436)
+      ..rect(128, 198, 215, 255, 0x7bbc23);
+    frame.check([(182, 249), (200, 220), (361, 122)], [(82, 45), (460, 151), (177, 261)]);
+    // The badge actually touches the glove. Keep the exposed cuff at the
+    // left and below it, dropping only the opaque overlay.
+    frame.rect(150, 214, 333, 244, 0x3b261b);
+    for (int x = 181; x < 309; x += 16) {
+      frame.rect(x, 221, x + 7, 237, 0x06d198);
+    }
+    frame.check([(131, 220), (154, 250), (200, 213)], [(182, 225), (155, 218), (322, 240)]);
   });
   test('an existing PNG keeps alpha and disconnected details. A blank upload has no subject', () {
     final frame = _Frame(128, 96, 0x172135);

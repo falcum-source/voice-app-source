@@ -104,14 +104,36 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
           w / h < 1.35 &&
           samples(dark, [.09, .86], [.27, .44, .58, .79]) >= 6 &&
           samples(grayPanel, [.007, .992], rows) >= 3;
-  final (xMin, yMin, xMax, yMax) = switch ((market, strip, tile)) {
-    (true, _, _) => (.077, .205, .485, .845),
-    (_, true, _) => (.077, .25, .91, .80),
-    (_, _, true) => (.06, .22, .91, .85),
-    _ => (.008, .012, .992, .998),
-  };
-  final left = (xMin * w).floor(), right = (xMax * w).ceil();
-  final top = (yMin * h).floor(), bottom = (yMax * h).ceil();
+  // Gloves can reach into the title and quantity rows. Find the outside of
+  // the actual panel and let connectivity separate the item from UI.
+  int inset({required bool vertical, required bool reverse}) {
+    final length = vertical ? h : w;
+    for (var n = 0; n < length ~/ 4; n++) {
+      final edge = reverse ? length - 1 - n : n;
+      var hits = 0;
+      for (var j = 1; j <= 15; j++) {
+        final x = vertical ? j * w ~/ 16 : edge;
+        final y = vertical ? edge : j * h ~/ 16;
+        final i = 4 * (y * w + x);
+        if (strip ? rgb[i] > 64 && rgb[i] - rgb[i + 1] > 25 && rgb[i + 1] >= rgb[i + 2] - 12 : dark(i)) {
+          hits++;
+        }
+      }
+      if (hits >= 6) return n;
+    }
+    return 0;
+  }
+
+  final (left, top, right, bottom) = market
+      ? ((.077 * w).floor(), (.205 * h).floor(), (.485 * w).ceil(), (.845 * h).ceil())
+      : tile || strip
+      ? (
+          inset(vertical: false, reverse: false),
+          inset(vertical: true, reverse: false),
+          w - inset(vertical: false, reverse: true),
+          h - inset(vertical: true, reverse: true),
+        )
+      : (0, 0, w, h);
   final dx = right - left, dy = bottom - top;
   final area = dx * dy;
 
@@ -131,10 +153,15 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
       m.n++;
       final col = (x - left) * 6 ~/ dx, row = (y - top) * 5 ~/ dy;
       m.tiles |= 1 << (row * 6 + col);
-      if (col == 0 || col == 5 || row == 0 || row == 4) m.outer++;
+      if (col == 0) m.sides |= 1;
+      if (col == 5) m.sides |= 2;
+      if (row == 0) m.sides |= 4;
+      if (row == 4) m.sides |= 8;
     }
   }
-  final palette = hist.values.where((m) => m.spread >= 5 && m.outer > 0 && m.n * step * step > area * .003).toList()
+  // A single finger can span many cells but reach just one side of the
+  // panel. Learn dark card colors only when they recur on multiple sides.
+  final palette = hist.values.where((m) => m.spread >= 5 && m.sides != 0 && m.n * step * step > area * .003).toList()
     ..sort((a, b) => b.n.compareTo(a.n));
   if (palette.isEmpty) return null;
   for (final m in palette) {
@@ -147,7 +174,10 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
   final modes = palette
       .where((m) {
         if (strip) return m.r - m.g > 27 && m.g - m.b > 5;
-        if (darkScene) return m.r < 88 && m.b - m.r >= 3 && m.b - m.r < 30 && m.g >= m.r && m.b >= m.g;
+        if (darkScene) {
+          if (tile && !m.multipleSides) return false;
+          return m.r < 88 && m.b - m.r >= 3 && m.b - m.r < 30 && m.g >= m.r && m.b >= m.g;
+        }
         if (neutral) {
           return m.r > 92 && m.r < 190 && m.b - m.r >= -4 && m.b - m.r <= 48 && (2 * m.g - m.r - m.b).abs() < 15;
         }
@@ -183,6 +213,16 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
     }
 
     final dr = delta(0), dg = delta(1), db = delta(2);
+    // Shadows dim all three channels together. A dark fabric panel or
+    // orange fingertip changes their proportions as well.
+    if (dr < 0 && rgb[i] > 45) {
+      final shade = rgb[i] / (rgb[i] - dr);
+      if (shade > .43 &&
+          (rgb[i + 1] - (rgb[i + 1] - dg) * shade).abs() < 8 &&
+          (rgb[i + 2] - (rgb[i + 2] - db) * shade).abs() < 8) {
+        return true;
+      }
+    }
     return dr.abs() < 38 && dg.abs() < 32 && db.abs() < 26 && (dr - dg).abs() < 18 && (dg - db).abs() < 19;
   }
 
@@ -192,18 +232,23 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
     for (var x = left; x < right; x++) {
       final p = y * w + x, i = p * 4;
       final r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
-      if (tile && y > .72 * h && x > .33 * w && x < .66 * w) continue;
-      if (strip && y > .72 * h && x > .28 * w && x < .70 * w) continue;
       if (neutral && r >= 89 && r <= 182 && b - r >= -2 && b - r <= (market ? 50 : 30) && (g * 2 - b - r).abs() < 12) {
         continue;
       }
-      if (darkScene && r < 87 && b - r >= 4 && b - r <= 28 && (2 * g - b - r).abs() <= 9) continue;
       if (strip) {
         if (!onGradient(x, y, i)) mask[p] = 255;
         continue;
       }
       var nearest = 999999;
       for (final m in modes) {
+        if (tile &&
+            r < m.r &&
+            r > .42 * m.r &&
+            (g * m.r - r * m.g).abs() < 1.6 * m.r &&
+            (b * m.r - r * m.b).abs() < 1.6 * m.r) {
+          nearest = 0;
+          break;
+        }
         final dr = r - m.r, dg = g - m.g, db = b - m.b;
         final d = dr * dr + dg * dg + db * db + (dr - db) * (dr - db) + (dg - db) * (dg - db);
         if (d < nearest) nearest = d;
@@ -212,6 +257,7 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
       mask[p] = 255;
     }
   }
+  if (strip) _removeEquippedLabel(image, mask, left, right, bottom);
   final labels = Int32List(mask.length), queue = Int32List(area);
   var label = 0, best = 0;
   double score = 0;
@@ -274,8 +320,52 @@ Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
   return filled;
 }
 
+// Only mask an equipped badge when there is a broad, dark, straight band
+// with teal lettering. On a plain inventory card the cuff uses the same rows.
+void _removeEquippedLabel(ComboPixels image, Uint8List mask, int left, int right, int bottom) {
+  final w = image.width, h = image.height, rgb = image.rgba;
+  final starts = <int>[], ends = <int>[];
+  int letters = 0, first = h, last = 0;
+  for (int y = (h * .60).floor(); y < bottom; y++) {
+    int start = left, teal = 0, brown = 0;
+    for (int x = left; x <= right; x++) {
+      if (x < right) {
+        final i = 4 * (y * w + x);
+        final r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
+        if (r < 90 && g < 85 && b < 85) {
+          if (r > g + 6 && g >= b) brown++;
+          continue;
+        }
+        if (r < 90 && g > 65 && b > 45 && r < g * .75) {
+          if (g > 115) teal++;
+          continue;
+        }
+      }
+      if (brown > w * .04 && x - start > w * .26 && start < w * .43 && x > w * .57) {
+        starts.add(start);
+        ends.add(x);
+        letters += teal;
+        first = math.min(first, y);
+        last = y;
+      }
+      start = x + 1;
+      teal = 0;
+      brown = 0;
+    }
+  }
+  if (letters < w * .06 || starts.length < h * .035 || last - first > h * .17) return;
+  // A dark glove touching the badge on one row shouldn't extend the cut.
+  starts.sort();
+  ends.sort();
+  final x0 = starts[starts.length ~/ 2], x1 = ends[ends.length ~/ 2];
+  for (int y = first; y <= last; y++) {
+    mask.fillRange(y * w + x0, y * w + x1, 0);
+  }
+}
+
 class _Mode {
-  int n = 0, r = 0, g = 0, b = 0, tiles = 0, outer = 0;
+  int n = 0, r = 0, g = 0, b = 0, tiles = 0, sides = 0;
+  bool get multipleSides => (sides & (sides - 1)) != 0;
   int get spread {
     var bits = tiles, count = 0;
     while (bits != 0) {
