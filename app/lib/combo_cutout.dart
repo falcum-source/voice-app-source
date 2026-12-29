@@ -1,0 +1,293 @@
+// Foreground extraction for Critical Ops item art. Work on a bounded straight-RGBA
+// frame locally. Never send the marketplace or its list of buyers with an item.
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+typedef ComboPixels = ({int width, int height, Uint8List rgba});
+
+typedef ComboTile = ({int x, int y, int width, int height});
+
+/// Locate separate market tiles by the pale gutters between them. Don't guess
+/// which item the user meant when a screenshot has several complete cards.
+List<ComboTile> comboTiles(ComboPixels image) {
+  final w = image.width, h = image.height, rgb = image.rgba;
+  if (w < 100 || h < 80 || rgb.length != 4 * w * h) return [];
+  final columns = Uint32List(w), rows = Uint32List(h);
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      final i = 4 * (y * w + x);
+      if (rgb[i + 3] < 128 || rgb[i] > 86 || rgb[i + 1] > 95 || rgb[i + 2] > 108) continue;
+      columns[x]++;
+      rows[y]++;
+    }
+  }
+  // Gutters have essentially no dark pixels. Count the body of the card,
+  // tolerating bright text, colored tags and changes in screen resolution.
+  List<(int, int)> runs(Uint32List counts, int other) {
+    final ranges = <(int, int)>[];
+    int start = 0;
+    for (int i = 0; i <= counts.length; i++) {
+      if (i < counts.length && counts[i] > .13 * other) continue;
+      if (i - start >= math.max(40, math.min(w, h) * .1)) ranges.add((start, i - start));
+      start = i + 1;
+    }
+    return ranges;
+  }
+
+  final xs = runs(columns, h), ys = runs(rows, w);
+  if (xs.length * ys.length < 2) return [];
+  final tiles = <ComboTile>[];
+  for (final (y, dy) in ys) {
+    for (final (x, dx) in xs) {
+      if (dx / dy < .92 || dx / dy > 1.33) continue;
+      int dark = 0;
+      for (int row = y; row < y + dy; row += 3) {
+        for (int col = x; col < x + dx; col += 3) {
+          final i = 4 * (row * w + col);
+          if (rgb[i] < 64 && rgb[i + 1] < 74 && rgb[i + 2] < 85 && rgb[i + 3] > 200) dark++;
+        }
+      }
+      if (dark * 9 > .57 * dx * dy) tiles.add((x: x, y: y, width: dx, height: dy));
+    }
+  }
+  return tiles.length > 1 ? tiles : [];
+}
+
+Uint8List? comboTileMask(ComboPixels image) => comboMask(image, marketTile: true);
+
+/// The returned mask is aligned with the source so an editor can restore original pixels.
+Uint8List? comboMask(ComboPixels image, {bool marketTile = false}) {
+  final w = image.width, h = image.height, rgb = image.rgba;
+  if (w < 20 || h < 20 || rgb.length != 4 * w * h) return null;
+  final mask = Uint8List(w * h);
+  int at(double x, double y) => 4 * ((h * y).floor() * w + (w * x).floor());
+  bool grayPanel(int i) {
+    final r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
+    return r > 112 && r < 195 && g >= r - 6 && b >= r - 9 && b - r < 49;
+  }
+
+  // Existing transparent assets keep even detached details and translucent edges.
+  var clear = 0, opaque = 0;
+  for (var i = 0; i < mask.length; i++) {
+    mask[i] = rgb[4 * i + 3];
+    if (mask[i] == 0) clear++;
+    if (mask[i] > 64) opaque++;
+  }
+  if (clear > mask.length ~/ 15) return opaque > 8 ? mask : null;
+  mask.fillRange(0, mask.length, 0);
+
+  // Distinguish the two-column market from a wide equipped strip and an
+  // inspection screen. Sample multiple rows instead of relying on resolution.
+  int samples(bool Function(int i) test, List<double> xs, List<double> ys) {
+    var count = 0;
+    for (final y in ys) {
+      for (final x in xs) {
+        if (test(at(x, y))) count++;
+      }
+    }
+    return count;
+  }
+
+  const rows = [.24, .31, .43, .57, .72, .81];
+  final market =
+      w > 1.35 * h &&
+      samples(grayPanel, [.115, .43, .47], rows) >= 12 &&
+      samples(grayPanel, [.54, .6, .84, .96], rows) >= 5;
+  bool dark(int i) => rgb[i] < 58 && rgb[i + 1] < 67 && rgb[i + 2] < 78;
+  bool amber(int i) => rgb[i] > 80 && rgb[i] > rgb[i + 1] * 1.3 && rgb[i + 1] > rgb[i + 2] * 1.28;
+  final strip = !market && w > h * 1.35 && samples(amber, [.15, .42, .73, .85], [.29, .35, .64]) >= 6;
+  final tile =
+      marketTile ||
+      !market &&
+          !strip &&
+          w / h > .88 &&
+          w / h < 1.35 &&
+          samples(dark, [.09, .86], [.27, .44, .58, .79]) >= 6 &&
+          samples(grayPanel, [.007, .992], rows) >= 3;
+  final (xMin, yMin, xMax, yMax) = switch ((market, strip, tile)) {
+    (true, _, _) => (.077, .205, .485, .845),
+    (_, true, _) => (.077, .25, .91, .80),
+    (_, _, true) => (.06, .22, .91, .85),
+    _ => (.008, .012, .992, .998),
+  };
+  final left = (xMin * w).floor(), right = (xMax * w).ceil();
+  final top = (yMin * h).floor(), bottom = (yMax * h).ceil();
+  final dx = right - left, dy = bottom - top;
+  final area = dx * dy;
+
+  // Quantized modes covering several parts of the frame learn both surfaces
+  // of a watermark, but ignore local colors on the item. Distance in chroma
+  // as well as lightness keeps graphite handles against a dark blue backdrop.
+  final hist = <int, _Mode>{};
+  final step = math.max(1, math.min(dx, dy) ~/ 180);
+  for (var y = top; y < bottom; y += step) {
+    for (var x = left; x < right; x += step) {
+      final i = 4 * (y * w + x);
+      final key = (rgb[i] >> 4) * 256 + (rgb[i + 1] >> 4) * 16 + (rgb[i + 2] >> 4);
+      final m = hist.putIfAbsent(key, _Mode.new);
+      m.r += rgb[i];
+      m.g += rgb[i + 1];
+      m.b += rgb[i + 2];
+      m.n++;
+      final col = (x - left) * 6 ~/ dx, row = (y - top) * 5 ~/ dy;
+      m.tiles |= 1 << (row * 6 + col);
+      if (col == 0 || col == 5 || row == 0 || row == 4) m.outer++;
+    }
+  }
+  final palette = hist.values.where((m) => m.spread >= 5 && m.outer > 0 && m.n * step * step > area * .003).toList()
+    ..sort((a, b) => b.n.compareTo(a.n));
+  if (palette.isEmpty) return null;
+  for (final m in palette) {
+    m.finish();
+  }
+  final darkScene = !strip && palette.first.r < 90;
+  final neutral = !darkScene && !strip && (palette.first.b - palette.first.r).abs() < 50;
+  // A long diagonal blade or a large hand can also reach the outer cells.
+  // Never learn its paint, skin tones or charcoal grip as part of the background.
+  final modes = palette
+      .where((m) {
+        if (strip) return m.r - m.g > 27 && m.g - m.b > 5;
+        if (darkScene) return m.r < 88 && m.b - m.r >= 3 && m.b - m.r < 30 && m.g >= m.r && m.b >= m.g;
+        if (neutral) {
+          return m.r > 92 && m.r < 190 && m.b - m.r >= -4 && m.b - m.r <= 48 && (2 * m.g - m.r - m.b).abs() < 15;
+        }
+        return m.spread >= 12;
+      })
+      .take(strip ? 16 : 9)
+      .toList();
+  if (modes.isEmpty) modes.add(palette.first);
+  // The equipped card has an amber gradient. Estimate it locally so orange
+  // knife paint and reddish fingertips aren't removed just for being warm.
+  List<int> corner(double x, double y) {
+    final colors = <int>[];
+    for (var v = -3; v <= 3; v++) {
+      for (var u = -3; u <= 3; u++) {
+        final i = at(x + u * .008, y + v * .01);
+        if (rgb[i] - rgb[i + 1] > 24 && rgb[i + 1] - rgb[i + 2] > -16) colors.add(i);
+      }
+    }
+    if (colors.isEmpty) return [modes.first.r, modes.first.g, modes.first.b];
+    colors.sort((a, b) => rgb[a].compareTo(rgb[b]));
+    final i = colors[colors.length ~/ 2];
+    return [rgb[i], rgb[i + 1], rgb[i + 2]];
+  }
+
+  final gradient = strip ? [corner(.12, .31), corner(.85, .31), corner(.12, .72), corner(.85, .72)] : null;
+  bool onGradient(int x, int y, int i) {
+    final a = (x / w - .12) / .73, b = (y / h - .31) / .41;
+    final corners = gradient!;
+    double delta(int c) {
+      final upper = (1 - a) * corners[0][c] + a * corners[1][c];
+      final lower = (1 - a) * corners[2][c] + a * corners[3][c];
+      return rgb[i + c] - ((1 - b) * upper + b * lower);
+    }
+
+    final dr = delta(0), dg = delta(1), db = delta(2);
+    return dr.abs() < 38 && dg.abs() < 32 && db.abs() < 26 && (dr - dg).abs() < 18 && (dg - db).abs() < 19;
+  }
+
+  // Build a binary candidate map. Keep holes (rings, finger gaps) as background
+  // even where they are completely enclosed by the subject.
+  for (var y = top; y < bottom; y++) {
+    for (var x = left; x < right; x++) {
+      final p = y * w + x, i = p * 4;
+      final r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
+      if (tile && y > .72 * h && x > .33 * w && x < .66 * w) continue;
+      if (strip && y > .72 * h && x > .28 * w && x < .70 * w) continue;
+      if (neutral && r >= 89 && r <= 182 && b - r >= -2 && b - r <= (market ? 50 : 30) && (g * 2 - b - r).abs() < 12) {
+        continue;
+      }
+      if (darkScene && r < 87 && b - r >= 4 && b - r <= 28 && (2 * g - b - r).abs() <= 9) continue;
+      if (strip) {
+        if (!onGradient(x, y, i)) mask[p] = 255;
+        continue;
+      }
+      var nearest = 999999;
+      for (final m in modes) {
+        final dr = r - m.r, dg = g - m.g, db = b - m.b;
+        final d = dr * dr + dg * dg + db * db + (dr - db) * (dr - db) + (dg - db) * (dg - db);
+        if (d < nearest) nearest = d;
+      }
+      if (nearest < (darkScene ? 82 : 208)) continue;
+      mask[p] = 255;
+    }
+  }
+  final labels = Int32List(mask.length), queue = Int32List(area);
+  var label = 0, best = 0;
+  double score = 0;
+  // Tiny dots, borders, prices and text are separate components. Score large,
+  // central connected objects. Use 8-connectivity for tips and thin edges.
+  for (var y = top; y < bottom; y++) {
+    for (var x = left; x < right; x++) {
+      final start = y * w + x;
+      if (mask[start] == 0 || labels[start] != 0) continue;
+      label++;
+      queue[0] = start;
+      labels[start] = label;
+      var n = 1, x0 = x, x1 = x, y1 = y;
+      for (var head = 0; head < n; head++) {
+        final p = queue[head], cx = p % w, cy = p ~/ w;
+        x0 = math.min(x0, cx);
+        x1 = math.max(x1, cx);
+        y1 = math.max(y1, cy);
+        for (var yy = math.max(top, cy - 1); yy <= math.min(bottom - 1, cy + 1); yy++) {
+          for (var xx = math.max(left, cx - 1); xx <= math.min(right - 1, cx + 1); xx++) {
+            final j = yy * w + xx;
+            if (mask[j] == 0 || labels[j] != 0) continue;
+            labels[j] = label;
+            queue[n++] = j;
+          }
+        }
+      }
+      if (n < area * .004 || x1 - x0 < dx * .09 || y1 - y < dy * .035) continue;
+      if (y1 < top + dy * .18 || y > top + dy * .84) continue;
+      final cx = (x0 + x1 - left - right) / dx, cy = (y + y1 - top - bottom) / dy;
+      final value = n / (1 + 7 * (cx * cx + cy * cy));
+      if (value > score) {
+        best = label;
+        score = value;
+      }
+    }
+  }
+  if (best == 0 || score > area * .86) return null;
+  for (var p = 0; p < mask.length; p++) {
+    mask[p] = labels[p] == best ? 255 : 0;
+  }
+  // Fill tiny pinholes in shiny surfaces. Larger holes stay transparent.
+  final filled = Uint8List.fromList(mask);
+  for (var y = math.max(1, top); y < math.min(bottom, h - 1); y++) {
+    for (var x = math.max(1, left); x < math.min(right, w - 1); x++) {
+      final p = y * w + x;
+      if (mask[p] != 0) continue;
+      final neighbors =
+          mask[p - 1] +
+          mask[p + 1] +
+          mask[p - w] +
+          mask[p + w] +
+          mask[p - w - 1] +
+          mask[p - w + 1] +
+          mask[p + w - 1] +
+          mask[p + w + 1];
+      if (neighbors >= 6 * 255) filled[p] = 255;
+    }
+  }
+  return filled;
+}
+
+class _Mode {
+  int n = 0, r = 0, g = 0, b = 0, tiles = 0, outer = 0;
+  int get spread {
+    var bits = tiles, count = 0;
+    while (bits != 0) {
+      bits &= bits - 1;
+      count++;
+    }
+    return count;
+  }
+
+  void finish() {
+    r ~/= n;
+    g ~/= n;
+    b ~/= n;
+  }
+}

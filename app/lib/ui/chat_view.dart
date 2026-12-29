@@ -81,6 +81,7 @@ import 'stories.dart' show StoryReplyPreview;
 import 'small_picture.dart';
 import 'theme.dart';
 import 'guess_view.dart';
+import 'combo_view.dart';
 import 'tickets_view.dart';
 import 'media_download.dart';
 import 'picture_full.dart';
@@ -3543,6 +3544,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           if (_comChannel != null && !chat.unavailable)
             Expanded(child: ComView(widget.state, widget.state.group!.id, kind: _comChannel!.kind,
                 showBack: !widget.showHeader, key: ValueKey(chat.channelId)))
+          else if (_isCombos && !chat.unavailable)
+            Expanded(child: ComboView(widget.state.api, chat, key: ValueKey('combos:${chat.channelId}')))
           // A guess-the-rank channel shows its clips as a game (guess_view.dart).
           else if (_isGuess && !chat.unavailable)
             Expanded(child: GuessView(widget.state, chat, key: ValueKey('guess:${chat.channelId}')))
@@ -3732,6 +3735,9 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   /// changes it once that has loaded.
   bool _staysAsTall(ChatMessage m) =>
       m.storyId == null && m.file?.picture?.width != 0 && !m.text.contains('://') && !isLoneAppLink(m.text, chat.api);
+
+  bool get _isCombos =>
+      chat.isServer && widget.state.group?.channels.any((c) => c.id == chat.channelId && c.kind == 'combos') == true;
 
   bool get _isGuess =>
       chat.isServer && widget.state.group?.channels.any((c) => c.id == chat.channelId && c.kind == 'guess') == true;
@@ -8667,7 +8673,7 @@ class _SmoothCirclePainter extends CustomPainter {
 
 /// Channels with something else instead of messages (tickets, clips to guess, matchmaking): the server refuses messages
 /// there, whoever may post in them.
-bool _takesNoMessages(TextChannel c) => c.kind == 'tickets' || c.kind == 'guess' || c.isCom;
+bool _takesNoMessages(TextChannel c) => c.kind == 'tickets' || c.kind == 'guess' || c.kind == 'combos' || c.isCom;
 
 /// Where to forward a message: your DMs and group chats, then the channels of each of your servers (those you can
 /// write in), with a search box to find one quickly.

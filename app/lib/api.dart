@@ -1698,6 +1698,7 @@ class Group {
     this.levels = false,
     this.categories = const [],
     this.canMentionEveryone = false,
+    this.canCreateCombos = false,
     this.onboarding,
     this.onboardingPending = false,
     this.onboardingAnswers = const {},
@@ -1810,6 +1811,7 @@ class Group {
   /// Whether you can use @everyone and @here, and mention roles that don't let just anyone (your roles allow it, or
   /// the server lets everyone).
   final bool canMentionEveryone;
+  final bool canCreateCombos;
 
   /// Its categories, in order (each holds some of [channels] and [rooms]).
   final List<ChannelCategory> categories;
@@ -1951,6 +1953,7 @@ class Group {
     levels: json['levels'] == true,
     categories: [for (final c in json['categories'] as List? ?? []) ChannelCategory.fromJson(c as Map<String, dynamic>)],
     canMentionEveryone: json['canMentionEveryone'] == true,
+    canCreateCombos: json['canCreateCombos'] == true,
     onboarding: json['onboarding'] is Map<String, dynamic> ? Onboarding.fromJson(json['onboarding'] as Map<String, dynamic>) : null,
     onboardingPending: json['onboardingPending'] == true,
     onboardingAnswers: {
@@ -5135,6 +5138,43 @@ class Api {
     (await _send('PUT', '/api/tickets/$ticketId/vote', {'vote': vote}))['ticket'] as Map<String, dynamic>,
   );
   Future<void> deleteTicket(String ticketId) => _send('DELETE', '/api/tickets/$ticketId');
+
+  Future<Map<String, dynamic>> comboServers(String query, int offset) =>
+      _send('GET', '/api/admin/combos?q=${Uri.encodeQueryComponent(query)}&offset=$offset');
+
+  Future<void> setComboAccess(String group, bool enabled) =>
+      _send('PUT', '/api/admin/combos/$group', {'enabled': enabled});
+
+  Future<Map<String, dynamic>> combos(String channel, Map<String, String> filters) =>
+      _send('GET', '/api/channels/$channel/combos?${Uri(queryParameters: filters).query}');
+
+  Future<List<Map<String, dynamic>>> comboItems(String channel, String field, String query) async =>
+      ((await _send('GET', '/api/channels/$channel/combos/items?field=$field&q=${Uri.encodeQueryComponent(query)}'))['items']
+          as List).cast<Map<String, dynamic>>();
+
+  Future<void> saveCombo(String channel, String? id, Map<String, dynamic> body) => id == null
+      ? _send('POST', '/api/channels/$channel/combos', body)
+      : _send('PUT', '/api/channels/$channel/combos/$id', body);
+
+  Future<void> deleteCombo(String channel, String id) => _send('DELETE', '/api/channels/$channel/combos/$id');
+
+  Future<void> saveComboFavorite(String channel, String id, bool saved) =>
+      _send('PUT', '/api/channels/$channel/combos/$id/favorite', {'saved': saved});
+
+  Future<String> createComboSection(String channel, Map<String, dynamic> body) async =>
+      (await _send('POST', '/api/channels/$channel/combos/sections', body))['id'] as String;
+
+  Future<void> deleteComboSection(String channel, String id) =>
+      _send('DELETE', '/api/channels/$channel/combos/sections/$id');
+
+  Future<Map<String, dynamic>> comboReplies(String channel, String target, int offset) =>
+      _send('GET', '/api/channels/$channel/combos/threads/$target?offset=$offset');
+
+  Future<void> replyToCombo(String channel, String target, String body) =>
+      _send('POST', '/api/channels/$channel/combos/threads/$target', {'body': body});
+
+  Future<void> removeComboReply(String channel, String target, String id) =>
+      _send('DELETE', '/api/channels/$channel/combos/threads/$target/$id');
 
   // ---------- Guess-the-rank channels (gameplay clips with a hidden rank; guess.dart) ----------
   Future<GuessList> guessClips(String channelId) async =>

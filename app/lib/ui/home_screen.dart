@@ -3034,6 +3034,7 @@ String channelLabel(BuildContext context, TextChannel channel) => switch ((chann
 
 /// A channel's icon in the list: its kind's, or a lock on a normal channel only some roles can see.
 IconData channelIcon(TextChannel channel) => switch (channel.kind) {
+  'combos' => Icons.collections_outlined,
   'com-history' => Icons.history_rounded,
   'com-ranks' => Icons.leaderboard_outlined,
   'com-log' => Icons.manage_search_rounded,
@@ -3079,7 +3080,11 @@ Future<void> addChannel(BuildContext context, AppState state, Group group, {Stri
                       style: TextStyle(fontSize: 13, color: mutedText, fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 6),
-                    for (final (id, name, about, icon) in channelKinds)
+                    for (final (id, name, about, icon) in [
+                      ...channelKinds,
+                      if (group.canCreateCombos)
+                        ('combos', context.l10n.comboChannel, context.l10n.comboAbout, Icons.collections_outlined),
+                    ])
                       if ((id != 'updates' && id != 'guess') || state.admin)
                         ListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -3090,7 +3095,10 @@ Future<void> addChannel(BuildContext context, AppState state, Group group, {Stri
                           title: Text(name),
                           subtitle: Text(about, style: const TextStyle(fontSize: 12)),
                           trailing: kind == id ? Icon(Icons.check_circle, color: accent) : null,
-                          onTap: () => setState(() => kind = id),
+                          onTap: () => setState(() {
+                            if (id == 'combos' && field.text.trim().isEmpty) field.text = 'combos';
+                            kind = id;
+                          }),
                         ),
                   ],
                 ),
@@ -3147,7 +3155,7 @@ Future<void> channelMenu(BuildContext context, AppState state, Group group, Text
                   : const SizedBox.shrink(),
             ),
           // Slow mode: not for the audit log (nobody writes in it) nor a tickets channel (tickets, not messages).
-          if (channel.kind != 'audit' && channel.kind != 'tickets' && channel.kind != 'guess' && !channel.isCom)
+          if (channel.kind != 'audit' && channel.kind != 'tickets' && channel.kind != 'guess' && channel.kind != 'combos' && !channel.isCom)
             ListTile(
               leading: const Icon(Icons.timer_outlined),
               title: const Text('Slow mode'),
@@ -3158,7 +3166,7 @@ Future<void> channelMenu(BuildContext context, AppState state, Group group, Text
               onTap: () => Navigator.pop(context, 'slow'),
             ),
           // Links only: every message has to have a link (moderators can still write anything).
-          if (channel.kind != 'audit' && channel.kind != 'tickets' && channel.kind != 'guess' && !channel.isCom)
+          if (channel.kind != 'audit' && channel.kind != 'tickets' && channel.kind != 'guess' && channel.kind != 'combos' && !channel.isCom)
             SwitchListTile(
               secondary: const Icon(Icons.link),
               title: const Text('Links only'),

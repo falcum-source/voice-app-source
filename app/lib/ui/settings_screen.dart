@@ -40,6 +40,7 @@ import 'admins_view.dart';
 import 'crash_reports_view.dart';
 import 'card_catalog_view.dart';
 import 'feature_switches_view.dart';
+import 'combo_access.dart';
 import 'releases_view.dart';
 import 'moderation_view.dart';
 import 'my_emojis.dart';
@@ -102,6 +103,12 @@ class SettingsScreen extends StatelessWidget {
             SettingsNavRow(icon: Icons.admin_panel_settings_outlined, title: strings.admins, onTap: () => open(const AdminsScreen())),
             // Held live releases: every admin sees them, only the owners release them to everyone (releases_view.dart).
             SettingsNavRow(icon: Icons.new_releases_outlined, title: strings.releases, onTap: () => open(const ReleasesScreen())),
+            if (state.api.owner)
+              SettingsNavRow(
+                icon: Icons.collections_outlined,
+                title: strings.comboChannels,
+                onTap: () => open(ComboAccessScreen(state)),
+              ),
             // Only the owners (ADMIN_EMAILS on the server) switch features on (see feature_switches_view.dart).
             if (state.api.owner)
               SettingsNavRow(

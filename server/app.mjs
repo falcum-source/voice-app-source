@@ -1387,6 +1387,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     updateNotes,
     updateHeld: notes => releases.notesHeld(notes),
     isAdmin: user => moderation.isAdmin(user),
+    isOwner: user => moderation.isOwner(user),
     customEmoji: (...a) => usableEmoji(...a),
     rolePings: (...a) => rolePings(...a),
     linkLimits: (...a) => linkLimits(...a),
@@ -1744,6 +1745,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
       ...(levelsOn && { levels: true }),
       roles: rq.roles.all(group.id).map(roleJson),
       channels: chat.channelsFor(group.id, viewerId, cap),
+      ...(managing && chat.combosEnabled(group.id) && { canCreateCombos: true }),
       categories: q.categories.all(group.id).filter(c => chat.seesPlace(c, group, viewerId, snapshot) || roomRows.some(room => room.category_id === c.id))
         .map(c => ({ id: c.id, name: c.name, ...(managing && { viewRoles: chat.viewRolesOf(c, group.id) }) })),
       ...(mine.perms.has('manage_server') && { settings: settingsJson(group.id),
@@ -1790,7 +1792,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     saveSettings: db.prepare(`INSERT INTO server_settings (group_id, welcome_channel_id, welcome_text, goodbye_channel_id, goodbye_text)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET welcome_channel_id = excluded.welcome_channel_id,
       welcome_text = excluded.welcome_text, goodbye_channel_id = excluded.goodbye_channel_id, goodbye_text = excluded.goodbye_text`),
-    channelOf: db.prepare('SELECT id, name FROM channels WHERE id = ? AND group_id = ?'),
+    channelOf: db.prepare("SELECT id, name FROM channels WHERE id = ? AND group_id = ? AND kind IS NOT 'combos'"),
     saveBlockedWords: db.prepare(`INSERT INTO server_settings (group_id, blocked_words) VALUES (?, ?)
       ON CONFLICT(group_id) DO UPDATE SET blocked_words = excluded.blocked_words`),
     saveFilterPunish: db.prepare(`INSERT INTO server_settings (group_id, filter_punish) VALUES (?, ?)
