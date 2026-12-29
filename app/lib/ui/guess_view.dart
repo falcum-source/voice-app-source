@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
@@ -381,31 +382,16 @@ class _GuessViewState extends State<GuessView> {
       );
     }
     return _ClipPage(
-      clip: clip,
-      builder: (videoHeight) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (list.settings.intro.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(12)),
-                child: SelectableText(list.settings.intro, style: const TextStyle(height: 1.35)),
-              ),
-            ),
-          _GuessCard(
-            key: ValueKey('play:${clip.id}'),
-            api: widget.state.api,
-            clip: clip,
-            videoHeight: videoHeight,
-            ranks: list.settings.ranks,
-            onGuess: (rank) => _guess(clip, rank),
-            onNext: _toGuess.any((c) => c.id != clip.id) ? _next : null,
-            onSkip: !clip.revealed && _toGuess.length > 1 ? () => _skip(clip) : null,
-            onDelete: clip.mine || list.canManage ? () => _delete(clip) : null,
-          ),
-        ],
+      intro: list.settings.intro,
+      card: _GuessCard(
+        key: ValueKey('play:${clip.id}'),
+        api: widget.state.api,
+        clip: clip,
+        ranks: list.settings.ranks,
+        onGuess: (rank) => _guess(clip, rank),
+        onNext: _toGuess.any((c) => c.id != clip.id) ? _next : null,
+        onSkip: !clip.revealed && _toGuess.length > 1 ? () => _skip(clip) : null,
+        onDelete: clip.mine || list.canManage ? () => _delete(clip) : null,
       ),
     );
   }
@@ -608,11 +594,9 @@ class _ClipScreenState extends State<_ClipScreen> {
     final list = widget.game.list;
     if (clip == null || list == null) return const Center(child: Text('That clip is gone.'));
     return _ClipPage(
-      clip: clip,
-      builder: (videoHeight) => _GuessCard(
+      card: _GuessCard(
         api: widget.game.widget.state.api,
         clip: clip,
-        videoHeight: videoHeight,
         ranks: list.settings.ranks,
         onGuess: (rank) async {
           try {
@@ -637,34 +621,98 @@ class _ClipScreenState extends State<_ClipScreen> {
   }
 }
 
-/// Room for a clip's card: in a big window the video grows as far as the rank picker still fits under it, and the
-/// card with it.
+/// Keep the same card width through the reveal. The video itself can shrink as the results come in.
 class _ClipPage extends StatelessWidget {
-  const _ClipPage({required this.clip, required this.builder});
-  final GuessClip clip;
-  final Widget Function(double videoHeight) builder;
-
-  /// What the card has besides the video: the line above it, the picker and the space around them.
-  static const _rest = 310.0;
+  const _ClipPage({required this.card, this.intro = ''});
+  final _GuessCard card;
+  final String intro;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      // On phones the ranks take more lines: the video leaves them their room.
-      final videoHeight = box.maxWidth < 600 ? 380.0 : math.max(380.0, box.maxHeight - _rest);
-      final video = clip.video;
-      final width = video == null ? 820.0 : math.max(820.0, videoHeight * _videoRatio(video) + _GuessCard.padding * 2);
-      return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width),
-            child: builder(videoHeight),
+      final video = card.clip.video;
+      // Use the original picker size only for the card width. Keep the whole page scrollable,
+      // including the margins, when a short window or a long intro needs it.
+      final pickerHeight = math.max(380.0, box.maxHeight - 310);
+      final width = video == null ? 820.0 : math.max(820.0, pickerHeight * _videoRatio(video) + _GuessCard.padding * 2);
+      final inset = math.max(12.0, (box.maxWidth - width) / 2);
+      final cardPadding = EdgeInsets.fromLTRB(inset, 4, inset, 24);
+      return CustomScrollView(
+        slivers: [
+          if (intro.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Container(
+                margin: EdgeInsets.fromLTRB(inset, 4, inset, 6),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(12)),
+                child: SelectableText(intro, style: const TextStyle(height: 1.35)),
+              ),
+            ),
+          SliverLayoutBuilder(
+            builder: (context, viewport) {
+              final remaining = viewport.viewportMainAxisExtent - viewport.precedingScrollExtent - cardPadding.vertical;
+              // Phones keep their usual video size and scroll as the controls wrap.
+              final fit = box.maxWidth >= 600 && video != null;
+              return SliverToBoxAdapter(
+                child: Padding(
+                  padding: cardPadding,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: fit ? math.max(0, remaining) : 0),
+                    child: card,
+                  ),
+                ),
+              );
+            },
           ),
-        ),
+        ],
       );
     },
   );
+}
+
+/// A scrollable column with a flexible video. Lay out the other rows first, including the actual
+/// height of the animated answer, then give the remaining space to the video.
+class _ClipColumn extends MultiChildRenderObjectWidget {
+  _ClipColumn({required Widget header, required Widget video, required Widget controls})
+    : super(children: [header, video, controls]);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderClipColumn();
+}
+
+class _ClipParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderClipColumn extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _ClipParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _ClipParentData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _ClipParentData) child.parentData = _ClipParentData();
+  }
+
+  @override
+  void performLayout() {
+    final header = firstChild!, video = childAfter(header)!, controls = lastChild!;
+    final row = BoxConstraints.tightFor(width: constraints.maxWidth);
+    header.layout(row, parentUsesSize: true);
+    controls.layout(row, parentUsesSize: true);
+    final remaining = constraints.minHeight - header.size.height - controls.size.height;
+    // A very short window can scroll instead of squeezing the video down to nothing.
+    final height = constraints.minHeight == 0 ? 380.0 : math.max(120.0, remaining);
+    video.layout(row.copyWith(maxHeight: height), parentUsesSize: true);
+    (video.parentData! as BoxParentData).offset = Offset(0, header.size.height);
+    final below = header.size.height + video.size.height;
+    (controls.parentData! as BoxParentData).offset = Offset(0, below);
+    size = constraints.constrain(Size(row.maxWidth, below + controls.size.height));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }
 
 double _videoRatio(ChatPicture video) =>
@@ -676,7 +724,6 @@ class _GuessCard extends StatefulWidget {
     super.key,
     required this.api,
     required this.clip,
-    required this.videoHeight,
     required this.ranks,
     required this.onGuess,
     this.onNext,
@@ -686,8 +733,6 @@ class _GuessCard extends StatefulWidget {
   final Api api;
   final GuessClip clip;
 
-  /// The tallest the video gets.
-  final double videoHeight;
   static const padding = 14.0;
   final List<String> ranks;
   final Future<void> Function(int rank) onGuess;
@@ -725,10 +770,10 @@ class _GuessCardState extends State<_GuessCard> {
     return Container(
       padding: const EdgeInsets.all(_GuessCard.padding),
       decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(16)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+      child: _ClipColumn(
+        header: Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -759,37 +804,43 @@ class _GuessCardState extends State<_GuessCard> {
                 ),
             ],
           ),
-          const SizedBox(height: 10),
-          if (video != null)
-            LayoutBuilder(
-              builder: (context, box) {
-                final ratio = _videoRatio(video);
-                final height = math.min(box.maxWidth / ratio, widget.videoHeight);
-                return Center(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: ChatVideo.sent(
-                      video,
-                      api: widget.api,
-                      key: ValueKey('guess-video:${video.id}'),
-                      tile: Size(height * ratio, height),
+        ),
+        video: video == null
+            ? const SizedBox.shrink()
+            : LayoutBuilder(
+                builder: (context, box) {
+                  final ratio = _videoRatio(video);
+                  final height = math.min(box.maxWidth / ratio, box.maxHeight);
+                  return Center(
+                    heightFactor: 1,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: ChatVideo.sent(
+                        video,
+                        api: widget.api,
+                        key: ValueKey('guess-video:${video.id}'),
+                        tile: Size(height * ratio, height),
+                      ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
+        controls: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (clip.note.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(clip.note, style: const TextStyle(height: 1.35)),
+            ],
+            const SizedBox(height: 16),
+            AnimatedSize(
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: clip.revealed ? _reveal(clip) : _picker(),
             ),
-          if (clip.note.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(clip.note, style: const TextStyle(height: 1.35)),
           ],
-          const SizedBox(height: 16),
-          AnimatedSize(
-            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: clip.revealed ? _reveal(clip) : _picker(),
-          ),
-        ],
+        ),
       ),
     );
   }

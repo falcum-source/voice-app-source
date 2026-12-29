@@ -17,6 +17,8 @@ class _Api extends Api {
   int clips = 0;
   List<String> ranks = ['Iron', 'Bronze', 'Silver'];
   Map<String, Object>? video;
+  String intro = '';
+  final guesses = <String, int>{};
   final posted = <(String, int)>[];
 
   /// The sizes of what was uploaded; with [uploading], once that's done.
@@ -49,9 +51,15 @@ class _Api extends Api {
   }
 
   @override
+  Future<GuessClip> guessRank(String clipId, int rank) async {
+    guesses[clipId] = rank;
+    return (await guessClips('guess')).clips.firstWhere((clip) => clip.id == clipId);
+  }
+
+  @override
   Future<GuessList> guessClips(String channelId) async => GuessList.fromJson({
     'canPost': true,
-    'settings': {'ranks': ranks},
+    'settings': {'ranks': ranks, 'intro': intro},
     'clips': [
       for (var n = clips; n > 0; n--)
         {
@@ -60,6 +68,12 @@ class _Api extends Api {
           'author': {'id': 'other', 'username': 'Ari#0001'},
           'createdAt': 0,
           'video': ?video,
+          if (guesses['clip-$n'] case final rank?) ...{
+            'rank': 3,
+            'myGuess': rank,
+            'guesses': 4,
+            'spread': [0, 0, 1, 3, 0, 0, 0, 0, 0],
+          },
         },
     ],
   });
@@ -165,6 +179,62 @@ void main() {
       expect(size.width / size.height, closeTo(16 / 9, .02));
     }
   });
+
+  for (final fromGrid in [false, true]) {
+    testWidgets('the whole answer fits after guessing from ${fromGrid ? 'Clips' : 'Play'}', (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(2048, 1152);
+      final api = _Api()
+        ..clips = 2
+        ..ranks = ['Iron', 'Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Master', 'Spec Ops', 'Elite Ops']
+        ..intro = 'Watch the clip and pick a rank.'
+        ..video = {'id': 'v', 'type': 'video/mp4', 'width': 2340, 'height': 1080};
+      final chat = _Chat();
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(body: GuessView(_State(api), chat)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (fromGrid) {
+        await tester.tap(find.text('Clips (2)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('tile:clip-1')));
+        await tester.pumpAndSettle();
+      }
+      final video = find.byType(ChatVideo);
+      final player = tester.state(video);
+      await tester.tap(find.text('Gold'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lock in Gold'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('They were Gold').hitTestable(), findsOneWidget);
+      for (final window in const [Size(2048, 1152), Size(1366, 768), Size(1000, 800)]) {
+        tester.view.physicalSize = window;
+        await tester.pumpAndSettle();
+        expect(tester.state(video), same(player));
+        expect(tester.getSize(video).aspectRatio, closeTo(2340 / 1080, .01));
+        expect(Scrollable.of(tester.element(video)).position.maxScrollExtent, closeTo(0, .01), reason: '$window');
+        expect(find.textContaining('75% got it exactly').hitTestable(), findsOneWidget);
+        if (!fromGrid) expect(find.text('Next clip').hitTestable(), findsOneWidget, reason: '$window');
+      }
+      if (!fromGrid) {
+        tester.view.physicalSize = const Size(1000, 420);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(video).height, greaterThan(0));
+        await tester.ensureVisible(find.text('Next clip'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next clip'));
+        await tester.pumpAndSettle();
+        expect(find.text('#2'), findsOneWidget);
+        expect(find.text('What rank was this?'), findsOneWidget);
+      }
+    });
+  }
 
   // Taps [what], which picks files, and waits until they're there: they're really read and copied, which takes longer
   // on a busy computer, and a wheel turns until it's done.
