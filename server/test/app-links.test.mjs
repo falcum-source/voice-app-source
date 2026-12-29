@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../app.mjs';
-import { fingerprintOf, RESERVED_PATHS } from '../app-links.mjs';
+import { fingerprintOf, IOS_SHORT_LINKS_BUILD, RESERVED_PATHS } from '../app-links.mjs';
 import { openDatabase } from '../db.mjs';
 import { liveKit } from '../livekit.mjs';
 
@@ -78,6 +78,18 @@ test('apple-app-site-association names the iPhone app and its invite and friend 
     assert.deepEqual(details.paths, ['/invite/*', '/add/*']);
     assert.deepEqual(details.components, [{ '/': '/invite/*' }, { '/': '/add/*' }]);
   }
+});
+
+test('short links open the iPhone app only once a build that knows them is out for everyone', async () => {
+  const components = async notes => {
+    const base = await start({ appleTeamId: 'A1B2C3D4E5', updateNotes: () => [{ id: 'i', version: '1', text: 'x', platform: 'ios', ...notes }] });
+    return (await (await fetch(`${base}/.well-known/apple-app-site-association`)).json()).applinks.details[0].components;
+  };
+  const old = [{ '/': '/invite/*' }, { '/': '/add/*' }];
+  assert.deepEqual(await components({ build: IOS_SHORT_LINKS_BUILD - 1 }), old);
+  assert.deepEqual(await components({ build: IOS_SHORT_LINKS_BUILD, held: true }), old);
+  assert.deepEqual(await components({ build: IOS_SHORT_LINKS_BUILD }),
+    [...old, { '/': '/*/*', exclude: true }, { '/': '/$(upper)??*' }, { '/': '/$(digit)??*' }]);
 });
 
 test('apple-app-site-association has no app without a valid team ID', async () => {

@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { scryptSync, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { IOS_SHORT_LINKS_BUILD } from '../app-links.mjs';
 import { createApp } from '../app.mjs';
 import { openDatabase } from '../db.mjs';
 import { liveKit } from '../livekit.mjs';
@@ -60,7 +61,7 @@ before(async () => {
   held = null;
   notes = [];
   db = openDatabase(':memory:');
-  server = createApp({ db, liveKit: liveKit({}), webDir, attemptsPerMinute: 1000, messagesPer10s: 1000,
+  server = createApp({ db, liveKit: liveKit({}), webDir, appleTeamId: 'A1B2C3D4E5', attemptsPerMinute: 1000, messagesPer10s: 1000,
     mail: { ready: false, trustTestOwners: true }, adminEmails: ['boss@example.com'],
     reviewAccount: { ...REVIEW_ACCOUNT, password: hashOf(REVIEW_PASSWORD) },
     heldApps: () => held, updateNotes: () => notes, updateNotesEveryMs: 20 }).listen(0);
@@ -199,6 +200,16 @@ test('held update posts are shown to insiders only until greenlit, then to every
   notes = [...notes, { id: 'n2b', version: '0.1.32', text: 'iOS, more', platform: 'ios', build: 131, held: true }];
   await wait();
   assert.deepEqual(await posts(admin, { 'x-platform': 'ios', 'x-app-build': '131' }), ['Destinova 0.1.32 for iOS']);
+  // Greenlit for everyone: the short invite links open the iPhone app from the build that knows them (app-links.mjs).
+  const short = async () => (await json('GET', '/.well-known/apple-app-site-association')).body.applinks.details[0].components.length > 2;
+  const before = notes;
+  notes = [{ id: 'n2c', version: '0.1.32', text: 'iOS', platform: 'ios', build: IOS_SHORT_LINKS_BUILD, held: true }];
+  assert.equal(await short(), false);
+  assert.equal((await call('POST', '/api/admin/releases/ios/greenlight', owner, { build: null, notesId: 'n2c' })).status, 200);
+  assert.equal(await short(), true);
+  notes = [{ ...notes[0], id: 'n2d', build: IOS_SHORT_LINKS_BUILD + 1 }];
+  assert.equal(await short(), true, 'a newer held build changes nothing');
+  notes = before;
   // A test site's notes (not held) go to everyone at once, as before.
   notes = [...notes, { id: 'n3', version: '0.1.33', text: 'Test', platform: 'android', build: 91 }];
   await wait();

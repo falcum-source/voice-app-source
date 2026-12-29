@@ -7004,7 +7004,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
 
   // ---------- Invite and friend links open the apps (Android App Links, iPhone Universal Links; see app-links.mjs) ----------
   // The Android build leaves its signing key's fingerprint next to the APK it publishes (downloads/, see build.yml).
-  appLinkRoutes(app, { androidCerts, appleTeamId, androidCertFile: webDir ? join(webDir, 'downloads', 'android-cert-sha256.txt') : null });
+  appLinkRoutes(app, { androidCerts, appleTeamId, iosBuild: () => releases.greenlitBuild('ios'), androidCertFile: webDir ? join(webDir, 'downloads', 'android-cert-sha256.txt') : null });
 
   // ---------- Signing in with Twitch from the phone (app/lib/twitch_sign_in.dart) ----------
   // Twitch sends the browser back here with the sign-in in the address's #fragment (or ?error=…); this page hands it to
