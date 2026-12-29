@@ -30,12 +30,12 @@ fi
 # The first flutter test on a machine: it downloads LiveKit's library, which this script retries.
 bash ../.github/flutter-test.sh --no-pub --dart-define=DESTINOVA_CORE="$core" $tests
 if [[ $# -eq 0 || $1 == 1/* ]]; then
-  # Exercise Dart lists, local time and keyed rows on both browser runtimes
-  # during review, without adding a browser dependency to release builds.
+  # Exercise chat history and image cutouts on both browser runtimes during
+  # review. The native image decoder supports APIs unavailable on the web.
   if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
-    history=(test/message_history_test.dart test/chat_timeline_test.dart test/mention_suggestions_test.dart)
-    flutter test --no-pub -r expanded --platform chrome "${history[@]}"
-    flutter test --no-pub -r expanded --platform chrome --wasm "${history[@]}"
+    browser=(test/message_history_test.dart test/chat_timeline_test.dart test/mention_suggestions_test.dart test/combo_view_test.dart)
+    flutter test --no-pub -r expanded --platform chrome "${browser[@]}"
+    flutter test --no-pub -r expanded --platform chrome --wasm "${browser[@]}"
   fi
   # Profile the chat in its own test process. Keep the VM service off for the normal suite.
   flutter test --no-pub --enable-vmservice -r expanded test/history_bench.dart

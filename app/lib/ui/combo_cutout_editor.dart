@@ -6,33 +6,33 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../combo_cutout.dart';
+import '../image_resources.dart';
 import '../l10n/language.dart';
 import 'theme.dart';
 import 'media_download.dart';
 
-/// Decode one bounded frame on the device. Only the reviewed, trimmed PNG goes to the server.
-Future<OutgoingPicture?> cutoutEditor(BuildContext context, Uint8List bytes) async {
-  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-  late ui.Image original;
-  try {
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    try {
-      final scale = math.min(1.0, 1200 / math.max(descriptor.width, descriptor.height));
-      final codec = await descriptor.instantiateCodec(
-        targetWidth: math.max(1, (scale * descriptor.width).round()),
-        targetHeight: math.max(1, (scale * descriptor.height).round()),
+/// First frame for the cutout editor, at most 1200 pixels on its longest side.
+/// The caller owns the returned image.
+@visibleForTesting
+Future<ui.Image> decodeComboImage(Uint8List bytes) async {
+  // Encoded image descriptors have no width or height on Flutter web.
+  // Let the decoder supply the dimensions and own the input buffer.
+  final codec = await ui.instantiateImageCodecWithSize(
+    await ui.ImmutableBuffer.fromUint8List(bytes),
+    getTargetSize: (width, height) {
+      final scale = math.min(1.0, 1200 / math.max(width, height));
+      return ui.TargetImageSize(
+        width: math.max(1, (scale * width).round()),
+        height: math.max(1, (scale * height).round()),
       );
-      try {
-        original = (await codec.getNextFrame()).image;
-      } finally {
-        codec.dispose();
-      }
-    } finally {
-      descriptor.dispose();
-    }
-  } finally {
-    buffer.dispose();
-  }
+    },
+  );
+  return takeFirstFrame(codec);
+}
+
+/// Only the reviewed, trimmed PNG goes to the server.
+Future<OutgoingPicture?> cutoutEditor(BuildContext context, Uint8List bytes) async {
+  var original = await decodeComboImage(bytes);
   ui.Image? isolated;
   Rect? bounds;
   try {
@@ -89,12 +89,7 @@ Future<OutgoingPicture?> cutoutEditor(BuildContext context, Uint8List bytes) asy
         pixelFormat: ui.PixelFormat.rgba8888,
       );
       try {
-        final codec = await desc.instantiateCodec();
-        try {
-          isolated = (await codec.getNextFrame()).image;
-        } finally {
-          codec.dispose();
-        }
+        isolated = await takeFirstFrame(await desc.instantiateCodec());
       } finally {
         desc.dispose();
         data.dispose();

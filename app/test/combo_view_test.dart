@@ -5,6 +5,7 @@ import 'package:destinova/chat.dart';
 import 'package:destinova/ui/combo_view.dart';
 import 'package:destinova/ui/combo_cutout_editor.dart';
 import 'package:destinova/ui/theme.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -57,13 +58,30 @@ class _Chat extends Fake with ChangeNotifier implements ChannelChat {
 }
 
 void main() {
-  setUpAll(
-    () =>
-        (FontLoader('Inter')
-              ..addFont(rootBundle.load('assets/fonts/Inter-Regular.ttf'))
-              ..addFont(rootBundle.load('assets/fonts/Inter-SemiBold.ttf')))
-            .load(),
-  );
+  setUpAll(() async {
+    // The browser test runner doesn't serve the app's font assets.
+    if (kIsWeb) return;
+    await (FontLoader('Inter')
+          ..addFont(rootBundle.load('assets/fonts/Inter-Regular.ttf'))
+          ..addFont(rootBundle.load('assets/fonts/Inter-SemiBold.ttf')))
+        .load();
+  });
+
+  test('cutout uploads fit within 1200 pixels without stretching or enlarging', () async {
+    for (final (width, height, expected) in [
+      (2400, 360, (1200, 180)),
+      (180, 1600, (135, 1200)),
+      (105, 87, (105, 87)),
+    ]) {
+      final source = img.Image(width: width, height: height);
+      final image = await decodeComboImage(img.encodePng(source));
+      try {
+        expect((image.width, image.height), expected);
+      } finally {
+        image.dispose();
+      }
+    }
+  });
 
   testWidgets('a phone fits a read-only gallery and filters without showing posting controls', (tester) async {
     await tester.binding.setSurfaceSize(const Size(340, 620));
