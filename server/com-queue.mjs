@@ -7,8 +7,14 @@ import { core } from './core.mjs';
 
 export const searchLimit = 30 * 60_000;
 const widenEvery = 60_000;
-const openRange = 15 * 60_000;
-export const spread = age => age >= openRange ? Infinity : 100 + 50 * Math.floor(Math.max(0, age) / widenEvery);
+const openRange = 10 * 60_000;
+// The longer a search takes, the faster it widens (the owner, Dec 29, 2026): ±50 Elo more after the first minute,
+// then every minute adds 25 more than the last (100, 150, 225, 325, 450, 600, ...), and anyone from ten minutes on.
+export const spread = age => {
+  if (age >= openRange) return Infinity;
+  const steps = Math.floor(Math.max(0, age) / widenEvery);
+  return 100 + 50 * steps + 25 * steps * (steps - 1) / 2;
+};
 
 // Until the next widening, repeating a failed search on an unchanged
 // queue cannot form a match. Expiry and roster changes invalidate it too.
