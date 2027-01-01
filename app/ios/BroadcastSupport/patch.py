@@ -200,3 +200,48 @@ edit("RTMP/RTMPMuxer", """stream.frameCount += 1
                 BroadcastMeter.shared.copyVideo(sampleBuffer, keyframe: keyframe)
                 """ + hook + """
             }""")
+
+# One start for the sound and the picture. Each track counted from its own first sample, so they were as far apart
+# for the whole stream as those two happened to be: up to a few tenths of a second, and as long as the first picture
+# took to come on a screen that stood still.
+edit("RTMP/RTMPTimestamp", "struct RTMPTimestamp<T: RTMPTimeConvertible> {", """final class BroadcastStart {
+    private let lock = NSLock()
+    private var first: Double?
+
+    /// How far into the stream a track starts (ms): nil for sound from before its first picture, which is left out.
+    func offset(_ seconds: Double, sound: Bool) -> UInt32? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let first else {
+            self.first = seconds
+            return 0
+        }
+        let later = seconds - first
+        if later >= 0 { return later < 60 ? UInt32((later * 1000).rounded()) : 0 }
+        return sound && later > -5 ? nil : 0
+    }
+}
+
+struct RTMPTimestamp<T: RTMPTimeConvertible> {
+    var broadcastStart: BroadcastStart?""")
+edit("RTMP/RTMPTimestamp", """        if startedAt == 0 {
+            startedAt = value.seconds
+            updatedAt = value.seconds
+            return 0
+        }""", """        if startedAt == 0 {
+            var offset: UInt32 = 0
+            if let broadcastStart {
+                guard let shared = broadcastStart.offset(value.seconds, sound: T.self == AVAudioTime.self) else {
+                    throw Error.invalidSequence
+                }
+                offset = shared
+            }
+            startedAt = value.seconds
+            updatedAt = value.seconds
+            return offset
+        }""")
+edit("RTMP/RTMPMuxer", "        videoTimestamp.clear()\n", """        videoTimestamp.clear()
+        let broadcastStart = BroadcastStart()
+        audioTimestamp.broadcastStart = broadcastStart
+        videoTimestamp.broadcastStart = broadcastStart
+""")

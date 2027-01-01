@@ -70,6 +70,7 @@ void main() {
     var buffered = 2;
     var ended = false;
     var exportMessage = '';
+    String? voice;
     final slow = Completer<void>();
     var delayRead = false;
     messenger.setMockMethodCallHandler(mic, (_) async => null);
@@ -81,6 +82,7 @@ void main() {
         'state': ended ? 'off' : 'live',
         'at': DateTime.now().millisecondsSinceEpoch / 1000,
         'exportStatus': exportMessage,
+        'voice': ?voice,
         'replay': {'seconds': 60, 'buffered': buffered},
       };
     });
@@ -109,10 +111,17 @@ void main() {
     expect(out.exportStatus, exportMessage);
     await tester.pump(const Duration(seconds: 1));
     expect(changed, 2);
+    // No voice on the stream: the page says so as soon as the extension does.
+    expect(out.voiceSource, isNull);
+    voice = 'none';
+    await tester.pump(const Duration(seconds: 1));
+    expect(out.voiceSource, 'none');
+    await tester.pump(const Duration(seconds: 1));
+    expect(changed, 3);
     ended = true;
     await tester.pump(const Duration(seconds: 1));
     expect(out.on, isFalse);
-    expect(changed, 3);
+    expect(changed, 4);
     out.removeListener(count);
     messenger.setMockMethodCallHandler(stream, null);
     messenger.setMockMethodCallHandler(mic, null);

@@ -402,3 +402,80 @@ for publishing in [false, true, false, true, false] {
     precondition(!demand.takeSyncRequest())
 }
 print("Vertical live-only pause, replay continuity and reconnect keyframes passed")
+
+// The sound and the picture count from one start, whichever comes first.
+func times(_ sound: [Double], _ picture: [Double], start: BroadcastStart? = BroadcastStart(), soundFirst: Bool) -> ([Double: UInt32], [Double: UInt32]) {
+    var a = TrackTime<AVAudioTime>(start), v = TrackTime<PictureTime>(start)
+    var heard = [Double: UInt32](), seen = [Double: UInt32]()
+    var at: (UInt32, UInt32) = (0, 0)
+    func play() {
+        for s in sound { if let step = try? a.update(AVAudioTime(seconds: s)) { at.0 += step; heard[s] = at.0 } }
+    }
+    func show() {
+        for s in picture { if let step = try? v.update(PictureTime(seconds: s)) { at.1 += step; seen[s] = at.1 } }
+    }
+    if soundFirst { play(); show() } else { show(); play() }
+    return (heard, seen)
+}
+do {
+    let base = 3_000_000.0
+    let sound = (0..<400).map { base + Double($0 * 1024) / 48000 }, picture = (0..<400).map { base + 0.25 + Double($0) / 60 }
+    for soundFirst in [true, false] {
+        let (heard, seen) = times(sound, picture, soundFirst: soundFirst)
+        let first = soundFirst ? base : base + 0.25
+        precondition(seen.count == 400 && heard.count == sound.filter { $0 >= first }.count)
+        for (s, ms) in heard { precondition(abs(Double(ms) - (s - first) * 1000) <= 2) }
+        for (s, ms) in seen { precondition(abs(Double(ms) - (s - first) * 1000) <= 2) }
+    }
+    // A picture from just before the sound isn't left out, and clocks that have nothing to do with each other each count from 0.
+    precondition(times([base + 0.02], [base], soundFirst: true).1[base] == 0)
+    precondition(times([base], [5], soundFirst: true).1[5] == 0 && times([base], [5], soundFirst: false).0[base] == 0)
+    precondition(times([base], [base + 3], soundFirst: true).1[base + 3] == 3000)
+    precondition(times([base], [base + 3], start: nil, soundFirst: true).1[base + 3] == 0)
+}
+print("One start for the stream's sound and picture passed")
+
+// Frames wait for their sound, in order, for half a second at most.
+do {
+    var frames = ReplayFrames<Int>()
+    precondition(frames.next() == nil && frames.next(all: true) == nil)
+    for n in 0..<10 { frames.append(n, at: 10 + Double(n) / 60) }
+    precondition(frames.next() == nil)
+    frames.sound(until: .nan)
+    frames.sound(until: 10 + 2.5 / 60)
+    frames.sound(until: 10)
+    precondition(frames.next() == 0 && frames.next() == 1 && frames.next() == 2 && frames.next() == nil)
+    precondition(frames.next(all: true) == 3)
+    var written = [Int]()
+    for n in 10..<100 {
+        frames.append(n, at: 10 + Double(n) / 60)
+        while let frame = frames.next() { written.append(frame) }
+    }
+    precondition(written == Array(4...68))
+    while let frame = frames.next(all: true) { written.append(frame) }
+    precondition(written == Array(4..<100))
+}
+print("Replay frames waiting for their sound passed")
+
+// The voice goes with the picture of the moment: as far behind as the sound it's mixed into is old, never closer to
+// the end than its cushion nor further than the ring is long, and a slow or fast microphone clock is followed.
+do {
+    precondition(VoiceRing.pace(written: 48000, readAt: -1, age: 500, cushion: 3840) == (3840, 1))
+    precondition(VoiceRing.pace(written: 48000, readAt: -1, age: 10000, cushion: 3840) == (10960, 1))
+    precondition(VoiceRing.pace(written: 48000, readAt: -1, age: 90000, cushion: 3840).behind + VoiceRing.slack < Double(VoiceRing.ring))
+    for clock in [0.9999, 1, 1.0001] {
+        var written = 0.0, readAt = -1.0, holes = 0, started = false
+        for block in 0..<(47 * 1200) {
+            written += 1024 * clock
+            let pace = VoiceRing.pace(written: UInt64(written), readAt: readAt, age: 2000, cushion: VoiceRing.cushion)
+            var voice = [Float](repeating: 0, count: 2)
+            // Two samples stand for the block's first and last.
+            VoiceRing.read(&voice, written: UInt64(written), readAt: &readAt, step: 1023 * pace.step, cushion: pace.behind) { _ in 1 }
+            if readAt >= 0 { readAt -= 1022 * pace.step }
+            if voice[0] == 0 || voice[1] == 0 { holes += started ? 1 : 0 } else { started = true }
+            if block > 100 { precondition(abs(written - readAt - pace.behind) < 2500) }
+        }
+        precondition(started && holes == 0, "\(clock): \(holes)")
+    }
+}
+print("Voice timing and microphone clock passed")

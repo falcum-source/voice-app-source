@@ -50,6 +50,27 @@ struct ReplayAudioQueue<Element> {
     }
 }
 
+// The sound can come later than the picture: silence goes out in place of sound the phone never played, once that has
+// been waited for (SoundTrack). Compressed frames wait here until the sound up to them is in, so a movie closed at a
+// keyframe keeps its last tenths of a second of it; never for more than half a second of video.
+struct ReplayFrames<Element> {
+    private var frames: [(frame: Element, time: Double)] = []
+    private var heard = -Double.infinity
+
+    mutating func append(_ frame: Element, at time: Double) { frames.append((frame, time)) }
+
+    mutating func sound(until time: Double) {
+        if time.isFinite { heard = max(heard, time) }
+    }
+
+    /// The next frame to write, if there is one. [all]: without waiting for sound.
+    mutating func next(all: Bool = false) -> Element? {
+        guard let first = frames.first, let last = frames.last,
+              all || first.time <= heard || last.time - first.time > 0.5 else { return nil }
+        return frames.removeFirst().frame
+    }
+}
+
 // One closed movie can be finishing while the next movie receives samples.
 // Save, eviction and cleanup run in order, so a save cannot lose a part to
 // eviction. Only a second rollover or shutdown needs to wait for this work.
@@ -140,6 +161,7 @@ final class ReplayBuffer {
     private var video: AVAssetWriterInput?
     private var audio: AVAssetWriterInput?
     private var samples = ReplayAudioQueue<CMSampleBuffer>()
+    private var frames = ReplayFrames<(sample: CMSampleBuffer, key: Bool)>()
     private var start = CMTime.invalid
     private var latest = CMTime.invalid
     private var frameDuration = CMTime(value: 1, timescale: 60)
@@ -285,10 +307,21 @@ final class ReplayBuffer {
             defer { self.slots.signal() }
             guard !self.stopped else { return }
             autoreleasepool {
-                if isVideo { self.writeVideo(sample, key) }
-                else { self.samples.append(sample) }
+                let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                if isVideo {
+                    guard time.isFinite else { return }
+                    self.frames.append((sample, key), at: time)
+                } else {
+                    self.samples.append(sample)
+                    self.frames.sound(until: time + CMSampleBufferGetDuration(sample).seconds)
+                }
+                self.writeFrames()
             }
         }
+    }
+
+    private func writeFrames(all: Bool = false) {
+        while !stopped, let next = frames.next(all: all) { writeVideo(next.sample, next.key) }
     }
 
     private func writeVideo(_ sample: CMSampleBuffer, _ key: Bool) {
@@ -409,6 +442,7 @@ final class ReplayBuffer {
         timer?.cancel()
         timer = nil
         samples = ReplayAudioQueue()
+        frames = ReplayFrames()
         let failure = archive.drain()
         if saving { update(archive.snapshot()) }
         if full, archive.reserved > 0 {
@@ -426,6 +460,7 @@ final class ReplayBuffer {
             // Forward a last pending save before the secondary writer stops.
             self.poll()
             self.portrait?.finish(on: group)
+            self.writeFrames(all: true)
             guard !self.stopped else { return }
             if self.writer != nil {
                 let end = CMTimeAdd(self.latest, self.frameDuration)
