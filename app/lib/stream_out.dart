@@ -143,6 +143,11 @@ class StreamOut extends ChangeNotifier {
   bool get canChooseLayout => isIOS && (replayEnabled || youtube);
   String? verticalStatus;
 
+  /// Where your voice on the stream comes from now (iPhone, StreamVoice.state in ios/Broadcast/SampleHandler.swift):
+  /// "off", "call", "mic", "silent" (a microphone that sends nothing but silence), "none" (no microphone at all), or
+  /// null while that isn't known.
+  String? voiceSource;
+
   Future<void> saveCaptureQuality(StreamQuality value, {bool secondary = false}) async {
     if (on || !isIOS) return;
     if (secondary) {
@@ -431,6 +436,7 @@ class StreamOut extends ChangeNotifier {
     error = null;
     clipStatus = null;
     verticalStatus = null;
+    voiceSource = null;
     replayStatus = null;
     exportStatus = null;
     buffered = 0;
@@ -572,9 +578,9 @@ class StreamOut extends ChangeNotifier {
 
   // Elapsed time has its own visible UI clock. An unchanged extension heartbeat
   // should not also rebuild every listener on the stream screen.
-  (String, bool, DateTime?, int?, String?, int, bool, int, bool, bool, String?, bool, String?, String?, String?)
+  (String, bool, DateTime?, int?, String?, int, bool, int, bool, bool, String?, bool, String?, String?, String?, String?)
   get _display => (state, localOnly, since, bitrate, clipStatus, buffered, replayEnabled, replaySeconds,
-      fullRecording, savePhotos, replayStatus, replayFailed, verticalStatus, exportStatus, error);
+      fullRecording, savePhotos, replayStatus, replayFailed, verticalStatus, exportStatus, error, voiceSource);
 
   Timer? _checking;
 
@@ -606,6 +612,7 @@ class StreamOut extends ChangeNotifier {
   void _applyStatus(Map<Object?, Object?> status) {
     if (status['exportStatus'] case final String message) exportStatus = message;
     verticalStatus = status['verticalStatus'] as String?;
+    voiceSource = status['voice'] as String?;
     clipStatus = status['clip'] as String?;
     if (status['replay'] case final Map<Object?, Object?> info) _replayInfo(info);
     final next = status['state'] as String? ?? 'off';

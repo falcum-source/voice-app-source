@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../audio_mode.dart' show isAndroid, isIOS;
+import '../l10n/language.dart';
 import '../main.dart' show AppScope;
 import '../stream_out.dart';
 import '../stream_chat.dart';
@@ -301,6 +302,18 @@ class _StreamOutScreenState extends State<StreamOutScreen> {
     ]);
   }
 
+  /// On an iPhone or iPad, what stands between your voice and the stream: the microphone is a button of its own in
+  /// iOS's Start Broadcast sheet, easily missed, and nothing on the phone told you that nobody heard you.
+  String? _voiceNote(BuildContext context) {
+    if (!isIOS || !out.mic) return null;
+    if (!out.on) return AppScope.of(context).voice.connected ? null : context.l10n.streamVoiceSheet;
+    return switch (out.voiceSource) {
+      'none' => context.l10n.streamVoiceNone,
+      'silent' => context.l10n.streamVoiceSilent,
+      _ => null,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = out.on;
@@ -456,6 +469,18 @@ class _StreamOutScreenState extends State<StreamOutScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Text(out.error!, style: const TextStyle(color: Colors.redAccent)),
+                  ),
+                if (_voiceNote(context) case final note?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(busy ? Icons.mic_off_outlined : Icons.mic_none_rounded, size: 20, color: Colors.amber),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(note, style: const TextStyle(fontWeight: FontWeight.w600))),
+                      ],
+                    ),
                   ),
                 FilledButton.icon(
                   style: busy ? FilledButton.styleFrom(backgroundColor: Colors.redAccent) : null,

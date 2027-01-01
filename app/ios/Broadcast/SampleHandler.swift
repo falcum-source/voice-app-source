@@ -1430,7 +1430,9 @@ private final class VerticalReplay {
 /// app reads.
 ///
 /// Picture: the screen, turned the way the phone is held, fitted to the scene with the overlay on top (StreamPicture
-/// below). Sound: what the phone plays, with your voice mixed in (StreamVoice below).
+/// below). Sound: what the phone plays, with your voice mixed in (StreamSound and StreamVoice below). Each has its own
+/// queue, and ReplayKit's callback only hands over to them: it gives pictures and sound in turn, so a picture that took
+/// long to draw there held up the sound behind it, and the stream's sound broke up.
 final class StreamOut: NSObject {
     private let url: String
     private let name: String
@@ -1460,6 +1462,9 @@ final class StreamOut: NSObject {
     private var levelsChanged: Date?
     private let voice: StreamVoice
     private let picture: StreamPicture
+    // Set right after super.init, never again.
+    private var sound: StreamSound?
+    private var pictures: NewestOnly<CMSampleBuffer>?
     private var cameras: [StreamCamera]
     private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
     deinit { pressure.cancel() }
@@ -1565,6 +1570,18 @@ final class StreamOut: NSObject {
         statsFile = container.appendingPathComponent("stream_stats.txt")
         voice = StreamVoice(path: container.appendingPathComponent("stream_voice").path, wanted: mic, clean: clean)
         super.init()
+        sound = StreamSound(voice: voice, alert: picture.alerts?.sound) { [weak self] mixed in
+            guard let self else { return }
+            self.replay?.append(mixed, video: false)
+            self.vertical?.output.live?.append(mixed, video: false)
+            if !self.local { self.stream.append(mixed) }
+        }
+        pictures = NewestOnly(label: "com.destinovacall.app.broadcast.draw") { [weak self] sample in
+            guard let self else { return }
+            var frame = ScreenFrame(sample)
+            if let drawn = self.picture.drawSample(&frame, fps: self.fps) { self.stream.append(drawn) }
+            self.vertical?.append(&frame)
+        }
         picture.onTrim = { [weak self] in
             self?.vertical?.picture.flushPool()
             self?.picture.clearCameraLayers()
@@ -1630,6 +1647,7 @@ final class StreamOut: NSObject {
         picture.chat?.start()
         picture.alerts?.start()
         cameras.forEach { $0.start() }
+        sound?.start()
         let header = "\(width)x\(height) at \(fps) fps, \(hevc ? "HEVC" : "H.264 High"), \(bitrate / 1_000_000) Mbit/s, "
             + "\(StreamPicture.sharpScaling ? "sharp" : "plain") scaling, motion filter \(picture.motionFilter ? "on" : "off"), Rec. 709 video range, microphone noise removal \(voiceClean ? "on" : "off"), "
             + "\(ProcessInfo.processInfo.processorCount) cores, \(ProcessInfo.processInfo.physicalMemory >> 30) GB"
@@ -1687,6 +1705,8 @@ final class StreamOut: NSObject {
             guard !stopped else { return }
             stopped = true
             state = "off"
+            pictures?.close()
+            sound?.stop()
             BroadcastMeter.shared.setVideoTap(nil)
             vertical?.stop()
             replay?.stop()
@@ -1700,16 +1720,11 @@ final class StreamOut: NSObject {
         guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
         switch type {
         case .video:
-            var frame = ScreenFrame(sampleBuffer)
-            if let drawn = picture.drawSample(&frame, fps: fps) { stream.append(drawn) }
-            vertical?.append(&frame)
+            pictures?.add(sampleBuffer)
         case .audioApp:
-            let mixed = voice.mixed(into: sampleBuffer, alert: picture.alerts?.sound) ?? sampleBuffer
-            replay?.append(mixed, video: false)
-            vertical?.output.live?.append(mixed, video: false)
-            if !local { stream.append(mixed) }
+            sound?.app(sampleBuffer)
         case .audioMic:
-            voice.microphone(sampleBuffer)
+            sound?.microphone(sampleBuffer)
         @unknown default:
             break
         }
@@ -1772,6 +1787,8 @@ final class StreamOut: NSObject {
                 : "\(place) didn't accept the stream. Check the stream key."
             stopped = true
             state = "off"
+            pictures?.close()
+            sound?.stop()
             BroadcastMeter.shared.setVideoTap(nil)
             vertical?.stop()
             replay?.stop()
@@ -1859,12 +1876,12 @@ final class StreamOut: NSObject {
                           time, state, Double(s.framesIn) / seconds, Double(s.framesOut) / seconds, encoder.text,
                           s.drawAverage, s.drawWorst, Double(stream.info.currentBytesPerSecond) * 8 / 1e6,
                           upload, Double(queued) / 1024, StreamOut.memoryMB(), heat)
-            + " | " + s.cadence + verticalDetails + (incident ? " | incident" : "") + (stalled ? " (upload stalled)" : "") + "\n"
+            + " | " + s.cadence + ", replaced " + String(pictures?.takeReplaced() ?? 0) + verticalDetails + (incident ? " | incident" : "") + (stalled ? " (upload stalled)" : "") + "\n"
         var cameraText = ""
         for (i, camera) in cameras.enumerated() {
             cameraText += " | camera\(cameras.count > 1 ? " \(i + 1)" : ""): \(camera.report(seconds: seconds))"
         }
-        let full = String(line.dropLast()) + " | " + voice.report() + cameraText + "\n"
+        let full = String(line.dropLast()) + " | " + voice.report() + " | " + (sound?.report() ?? "") + cameraText + "\n"
         if statsLines >= 1800, let text = try? String(contentsOf: statsFile, encoding: .utf8) {
             let kept = compactBroadcast(text.split(separator: "\n").map(String.init))
             do {
@@ -1893,6 +1910,8 @@ final class StreamOut: NSObject {
         var map: [String: Any] = ["state": state, "at": Date().timeIntervalSince1970]
         if state == "live" { map["bitrate"] = Int(stream.info.currentBytesPerSecond) * 8 }
         if let clip { map["clip"] = clip.status }
+        // The app says so when your voice should be on the stream and isn't (ui/stream_out_view.dart).
+        if state == "live" || state == "local", let heard = voice.state() { map["voice"] = heard }
         if let replay { map["replay"] = replay.status() }
         if let live = vertical?.output.live { map["verticalStatus"] = live.report() }
         if let error = error { map["error"] = error }
@@ -1951,7 +1970,7 @@ final class StreamPicture {
     private let fit: String
     let motionFilter: Bool
     private var coolingFrames = 0
-    // Accessed only from ReplayKit's serial video callback. Keep encoding at the requested
+    // Accessed only from the stream's drawing queue. Keep encoding at the requested
     // cadence, using the existing low-cost renderer until heat has subsided for 10 seconds.
     private var nextHeatCheck = 0.0
     private var lightUntil = 0.0
@@ -2003,7 +2022,7 @@ final class StreamPicture {
         self.motionFilter = motionFilter
         black = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(origin: .zero, size: size))
         self.overlay = StreamPicture.load(overlay, height: size.height)
-        self.badge = StreamPicture.load(badge, height: size.height)
+        self.badge = StreamPicture.load(badge, height: size.height, drawn: true)
         let attributes: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -2027,7 +2046,7 @@ final class StreamPicture {
         if let pool { CVPixelBufferPoolFlush(pool, .excessBuffers) }
     }
 
-    // Called on the stream queue, like camera stats and shutdown. ReplayKit draws on another thread.
+    // Called on the stream queue, like camera stats and shutdown, or the drawing queue (onTrim).
     func clearCameraLayers() {
         sceneLock.lock()
         let current = cameras
@@ -2061,11 +2080,31 @@ final class StreamPicture {
     }
 
     /// A picture the app drew, put in its place ([layer]: the file, and where it goes in pixels from the top left).
-    private static func load(_ layer: (URL, CGRect)?, height: CGFloat) -> CIImage? {
+    /// [drawn]: read from the file once, now, instead of for each frame it's on.
+    private static func load(_ layer: (URL, CGRect)?, height: CGFloat, drawn: Bool = false) -> CIImage? {
         guard let layer = layer, layer.1.width > 0, layer.1.height > 0,
               let image = CIImage(contentsOf: layer.0),
               image.extent.width > 0, image.extent.height > 0 else { return nil }
-        return place(image, rect: layer.1, height: height)
+        return place(drawn ? flat(image) : image, rect: layer.1, height: height)
+    }
+
+    /// A small picture as plain pixels the graphics chip reads straight away.
+    private static func flat(_ image: CIImage) -> CIImage {
+        let e = image.extent
+        let width = Int(e.width), height = Int(e.height)
+        guard width > 0, height > 0, width * height <= 1_000_000 else { return image }
+        let attributes: [String: Any] = [
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+        ]
+        var made: CVPixelBuffer?
+        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
+                                  attributes as CFDictionary, &made) == kCVReturnSuccess, let out = made else { return image }
+        autoreleasepool {
+            sharedContext.render(image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)), to: out,
+                                 bounds: CGRect(x: 0, y: 0, width: width, height: height), colorSpace: colorSpace)
+        }
+        return CIImage(cvPixelBuffer: out, options: [.colorSpace: colorSpace])
     }
 
     private static func place(_ image: CIImage, rect: CGRect, height: CGFloat) -> CIImage {
@@ -2141,7 +2180,7 @@ final class StreamPicture {
     }
 
     /// The frame to send for this frame of the screen; nil to skip it.
-    // ReplayKit serializes sample callbacks. The reporting timer reads counters under statsLock.
+    // Frames come in turn on the drawing queue. The reporting timer reads counters under statsLock.
     private var cadence = BroadcastCadence()
     private var motion = ScreenMotion()
 
@@ -3755,6 +3794,17 @@ enum VoiceRing {
     static let mostCushion = 14400.0
     static let slack = 9600.0
 
+    /// How far behind what's written to read for sound that is [age] samples old (it goes out with the picture of back
+    /// then), and how fast: a hair faster or slower while the reader is off by more than 20 ms, since a microphone's
+    /// clock is never quite the phone's.
+    static func pace(written: UInt64, readAt: Double, age: Double, cushion: Double) -> (behind: Double, step: Double) {
+        // Never so far that what's read is written over (the ring is a second long).
+        let behind = min(34000, max(cushion, age + 960))
+        guard readAt >= 0 else { return (behind, 1) }
+        let off = Double(written) - readAt - behind
+        return (behind, off > 960 ? 1.001 : off < -960 ? 0.999 : 1)
+    }
+
     /// The curve through four neighbouring samples, between the two in the middle (as hermite in
     /// native/broadcast/audio.rs).
     static func hermite(_ y0: Float, _ y1: Float, _ y2: Float, _ y3: Float, _ f: Float) -> Float {
@@ -3827,8 +3877,12 @@ final class StreamVoice {
     private var micDryAt = 0.0
     // For the stream's report.
     private var source = "none"
-    private var soundRate = 0.0
     private var late = 0
+    // When the extension's own microphone first and last sent something, and last something else than zeros (see state).
+    private let began = ProcessInfo.processInfo.systemUptime
+    private var micFirst = 0.0
+    private var micLast = 0.0
+    private var micHeard = 0.0
     // The volumes set in the app (0 to 2; stream_levels.json, read every two seconds while streaming).
     private var voiceGain: Float = 1
     private var soundGain: Float = 1
@@ -3880,13 +3934,24 @@ final class StreamVoice {
         lock.lock()
         defer { lock.unlock() }
         if mic.isEmpty { mic = [Float](repeating: 0, count: StreamVoice.ring) }
+        let now = ProcessInfo.processInfo.systemUptime
+        if micFirst == 0 { micFirst = now }
+        micLast = now
+        // As it came, before the noise removal: even a quiet room is never all zeros.
+        func listen(_ samples: UnsafePointer<Float>, _ count: Int) -> Int {
+            for i in 0..<count where abs(samples[i]) >= 0.5 {
+                micHeard = now
+                break
+            }
+            return count
+        }
         mic.withUnsafeMutableBufferPointer { samples in
             while true {
                 let start = Int(micWritten % UInt64(StreamVoice.ring))
                 let target = samples.baseAddress! + start
                 #if canImport(DestinovaStreamDenoise)
                 if let denoise = denoise {
-                    pending += fill(target + pending, 480 - pending)
+                    pending += listen(target + pending, fill(target + pending, 480 - pending))
                     if pending < 480 { break }
                     stream_denoise_process(denoise, target, 480)
                     micWritten += 480
@@ -3895,7 +3960,7 @@ final class StreamVoice {
                 }
                 #endif
                 let room = StreamVoice.ring - start
-                let count = fill(target, room)
+                let count = listen(target, fill(target, room))
                 micWritten += UInt64(count)
                 if count < room { break }
             }
@@ -3903,7 +3968,7 @@ final class StreamVoice {
     }
 
     /// Sound as 16-bit values held as floats, one array per channel (at most two).
-    private static func samples(_ sampleBuffer: CMSampleBuffer) -> (channels: [[Float]], rate: Double)? {
+    static func samples(_ sampleBuffer: CMSampleBuffer) -> (channels: [[Float]], rate: Double)? {
         guard let description = CMSampleBufferGetFormatDescription(sampleBuffer),
               let format = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
               format.mFormatID == kAudioFormatLinearPCM, format.mSampleRate > 0 else { return nil }
@@ -3913,24 +3978,16 @@ final class StreamVoice {
         let bigEndian = format.mFormatFlags & kAudioFormatFlagIsBigEndian != 0
         let separate = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
         let channels = max(1, Int(format.mChannelsPerFrame))
-        let bits = Int(format.mBitsPerChannel)
-        guard (isFloat && bits == 32) || (!isFloat && bits == 16) else { return nil }
+        let bits = Int(format.mBitsPerChannel), room = Int(format.mBytesPerFrame) / (separate ? 1 : channels)
+        guard let stored = SoundSample(bits: bits, bytes: room > 0 ? room : bits / 8, floating: isFloat, bigEndian: bigEndian,
+                                       alignedHigh: format.mFormatFlags & kAudioFormatFlagIsAlignedHigh != 0) else { return nil }
         let kept = min(2, channels)
         var out = [[Float]](repeating: [Float](repeating: 0, count: frames), count: kept)
         do {
             try sampleBuffer.withAudioBufferList { list, _ in
                 func sample(_ buffer: AudioBuffer, _ index: Int) -> Float {
-                    guard let data = buffer.mData else { return 0 }
-                    if isFloat {
-                        guard (index + 1) * 4 <= Int(buffer.mDataByteSize) else { return 0 }
-                        var raw = data.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)
-                        if bigEndian { raw = raw.byteSwapped }
-                        return Float(bitPattern: raw) * 32768
-                    }
-                    guard (index + 1) * 2 <= Int(buffer.mDataByteSize) else { return 0 }
-                    var raw = data.loadUnaligned(fromByteOffset: index * 2, as: UInt16.self)
-                    if bigEndian { raw = raw.byteSwapped }
-                    return Float(Int16(bitPattern: raw))
+                    guard let data = buffer.mData, (index + 1) * stored.bytes <= Int(buffer.mDataByteSize) else { return 0 }
+                    return stored.read(data, at: index * stored.bytes)
                 }
                 for c in 0..<kept {
                     if separate {
@@ -4011,16 +4068,29 @@ final class StreamVoice {
         guard wanted else { return "voice off" }
         let behind = Int(((source == "call" ? callCushion : micCushion) / StreamVoice.rate * 1000).rounded())
         let from = source == "call" ? "the call" : source == "mic" ? "the microphone at \(Int(micRate)) Hz" : "nowhere yet"
-        return "voice from \(from), sound at \(Int(soundRate)) Hz, read \(behind) ms behind, late \(late) times"
+        return "voice from \(from), read \(behind) ms behind, late \(late) times"
+    }
+
+    /// For the app's page: where your voice comes from now. "off" (turned off in the app), "call", "mic" (the microphone
+    /// turned on in the Start Broadcast sheet), "silent" (that microphone sends nothing but zeros: another app has it,
+    /// or it's muted), "none" (no microphone at all); nil while that isn't known yet.
+    func state() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard wanted else { return "off" }
+        let now = ProcessInfo.processInfo.systemUptime
+        if callSeenAt > 0, now - callSeenAt < 3 { return "call" }
+        if micLast > 0, now - micLast < 3 { return now - max(micHeard, micFirst) > 10 ? "silent" : "mic" }
+        return now - began < 10 ? nil : "none"
     }
 
     // Select the cleaned call when it has published samples within the last
     // three seconds. Keep the chosen ring and its cursor under the same lock.
-    // [use] gets the ring, how much is written, where it's read (to move on), how far behind to read, and the volumes.
-    private func withVoice(rate: Double, _ use: (UnsafePointer<Float>?, UInt64, inout Double, Double, Float, Float) -> Void) {
+    // [age]: how long ago the sound the voice goes with was heard, in samples. [use] gets the ring, how much is
+    // written, where it's read (to move on), how fast and how far behind to read, and the volumes.
+    private func withVoice(age: Double, _ use: (UnsafePointer<Float>?, UInt64, inout Double, Double, Double, Float, Float) -> Void) {
         lock.lock()
         defer { lock.unlock() }
-        soundRate = rate
         let now = ProcessInfo.processInfo.systemUptime
         if wanted, let map = map {
             let written = map.load(as: UInt64.self)
@@ -4031,7 +4101,8 @@ final class StreamVoice {
             if callSeenAt > 0, now - callSeenAt < 3 {
                 let ring = (map + MemoryLayout<UInt64>.size).assumingMemoryBound(to: Float.self)
                 let before = callReadAt
-                use(UnsafePointer(ring), written, &callReadAt, callCushion, soundGain, voiceGain)
+                let pace = VoiceRing.pace(written: written, readAt: before, age: age, cushion: callCushion)
+                use(UnsafePointer(ring), written, &callReadAt, pace.step, pace.behind, soundGain, voiceGain)
                 settle(before: before, after: callReadAt, dryAt: &callDryAt, cushion: &callCushion, now: now)
                 source = "call"
                 return
@@ -4039,51 +4110,46 @@ final class StreamVoice {
         }
         if wanted && micWritten > 0 {
             let before = micReadAt
-            mic.withUnsafeBufferPointer { use($0.baseAddress, micWritten, &micReadAt, micCushion, soundGain, voiceGain) }
+            let pace = VoiceRing.pace(written: micWritten, readAt: before, age: age, cushion: micCushion)
+            mic.withUnsafeBufferPointer {
+                use($0.baseAddress, micWritten, &micReadAt, pace.step, pace.behind, soundGain, voiceGain)
+            }
             settle(before: before, after: micReadAt, dryAt: &micDryAt, cushion: &micCushion, now: now)
             source = "mic"
         } else {
             var unused = -1.0
-            use(nil, 0, &unused, VoiceRing.cushion, soundGain, voiceGain)
+            use(nil, 0, &unused, 1, VoiceRing.cushion, soundGain, voiceGain)
         }
     }
 
-    /// The phone's sound in [sampleBuffer] with your voice added, as a new buffer for the same moment (16-bit stereo
-    /// at the same rate); nil when it can't be read (the caller then sends it as it is).
-    func mixed(into sampleBuffer: CMSampleBuffer, alert: StreamAlertSound?) -> CMSampleBuffer? {
-        let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        #if canImport(DestinovaBroadcastAudio)
-        var result: CMSampleBuffer?
-        if withBroadcastPCM(sampleBuffer, { pcm, rate in
-            result = StreamVoice.buffer(frames: pcm.frames, rate: rate, at: time) { output in
-                withVoice(rate: rate) { ring, written, cursor, cushion, sound, voice in
-                    cursor = broadcast_mix(&pcm, output, ring, written, cursor, StreamVoice.rate / rate, sound, voice,
-                                           cushion)
+    /// A block of the phone's sound (SoundTrack: 48 kHz, left and right in turn) with your voice and the alerts added,
+    /// as 16-bit stereo for the stream. [position] is where it starts on iOS's clock, in 48 kHz frames: counted, so each
+    /// block starts exactly where the one before ended.
+    func mixed(into sound: [Float], at position: Int64, now: Double, alert: StreamAlertSound?) -> CMSampleBuffer? {
+        let frames = sound.count / 2
+        let age = now * StreamVoice.rate - Double(position)
+        return StreamVoice.buffer(frames: frames, rate: StreamVoice.rate,
+                                  at: CMTime(value: position, timescale: CMTimeScale(StreamVoice.rate))) { output in
+            withVoice(age: age) { ring, written, cursor, step, behind, soundGain, voiceGain in
+                #if canImport(DestinovaBroadcastAudio)
+                sound.withUnsafeBytes { raw in
+                    let left = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                    var pcm = BroadcastPCM(left: left, right: left + 4, stride: 8, frames: frames, floating: 1, bigEndian: 0)
+                    // It takes floats to run from -1 to 1; these are 16-bit values.
+                    cursor = broadcast_mix(&pcm, output, ring, written, cursor, step, soundGain / 32768, voiceGain, behind)
                 }
-                alert?.mix(into: output, frames: pcm.frames, rate: rate)
+                #else
+                var voice = [Float](repeating: 0, count: frames)
+                if let ring = ring {
+                    VoiceRing.read(&voice, written: written, readAt: &cursor, step: step, cushion: behind) { ring[$0] }
+                }
+                for i in 0..<(frames * 2) {
+                    let value = sound[i] * soundGain + voice[i / 2] * voiceGain
+                    output[i] = value.isFinite ? Int16(max(-32768, min(32767, value))) : 0
+                }
+                #endif
             }
-        }) { return result }
-        #endif
-        guard let got = StreamVoice.samples(sampleBuffer), let left = got.channels.first else { return nil }
-        let right = got.channels.count > 1 ? got.channels[1] : left
-        let frames = left.count
-        var voice = [Float](repeating: 0, count: frames)
-        var soundGain: Float = 1, voiceGain: Float = 1
-        withVoice(rate: got.rate) { ring, written, cursor, cushion, sound, gain in
-            soundGain = sound
-            voiceGain = gain
-            if let ring = ring {
-                VoiceRing.read(&voice, written: written, readAt: &cursor, step: StreamVoice.rate / got.rate,
-                               cushion: cushion) { ring[$0] }
-            }
-        }
-        return StreamVoice.buffer(frames: frames, rate: got.rate, at: time) { mix in
-            for i in 0..<frames {
-                let l = left[i] * soundGain + voice[i] * voiceGain, r = right[i] * soundGain + voice[i] * voiceGain
-                mix[i * 2] = l.isFinite ? Int16(max(-32768, min(32767, l))) : 0
-                mix[i * 2 + 1] = r.isFinite ? Int16(max(-32768, min(32767, r))) : 0
-            }
-            alert?.mix(into: mix, frames: frames, rate: got.rate)
+            alert?.mix(into: output, frames: frames, rate: StreamVoice.rate)
         }
     }
 
@@ -4126,6 +4192,90 @@ final class StreamVoice {
             allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: frames,
             presentationTimeStamp: time, packetDescriptions: nil, sampleBufferOut: &made) == noErr else { return nil }
         return made
+    }
+}
+
+/// The stream's sound, on a queue of its own: the phone's sound as one unbroken track (SoundTrack), with your voice and
+/// the alerts mixed in, in blocks for the stream, the vertical one and the replays. A timer keeps it going while the
+/// phone plays nothing, so your voice is heard then too.
+private final class StreamSound {
+    private let queue = DispatchQueue(label: "com.destinovacall.app.broadcast.sound", qos: .userInteractive,
+                                      autoreleaseFrequency: .workItem)
+    private let voice: StreamVoice
+    private let alert: StreamAlertSound?
+    private let send: (CMSampleBuffer) -> Void
+    private var track = SoundTrack()
+    private var rate = 0.0
+    private var unread = 0
+    private var timer: DispatchSourceTimer?
+    private var closed = false
+
+    init(voice: StreamVoice, alert: StreamAlertSound?, send: @escaping (CMSampleBuffer) -> Void) {
+        self.voice = voice
+        self.alert = alert
+        self.send = send
+    }
+
+    func start() {
+        queue.async {
+            guard !self.closed else { return }
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(4))
+            timer.setEventHandler { [weak self] in self?.pass() }
+            timer.resume()
+            self.timer = timer
+        }
+    }
+
+    /// A packet of the phone's sound.
+    func app(_ sample: CMSampleBuffer) {
+        let now = CACurrentMediaTime()
+        queue.async {
+            guard !self.closed else { return }
+            if let got = StreamVoice.samples(sample), let left = got.channels.first {
+                self.rate = got.rate
+                self.track.add(left: left, right: got.channels.count > 1 ? got.channels[1] : left, rate: got.rate,
+                               time: CMSampleBufferGetPresentationTimeStamp(sample).seconds, now: now)
+            } else {
+                self.unread += 1
+            }
+            self.pass()
+        }
+    }
+
+    /// A packet of the extension's own microphone.
+    func microphone(_ sample: CMSampleBuffer) {
+        queue.async {
+            guard !self.closed else { return }
+            self.voice.microphone(sample)
+        }
+    }
+
+    /// Sends on the blocks that are ready: a few at a time, so catching up doesn't swamp the replays' writer.
+    private func pass() {
+        guard !closed else { return }
+        for _ in 0..<8 {
+            let now = CACurrentMediaTime()
+            guard let (sound, position) = track.next(now: now) else { return }
+            if let mixed = voice.mixed(into: sound, at: position, now: now, alert: alert) { send(mixed) }
+        }
+    }
+
+    /// For the stream's report, since the last one.
+    func report() -> String {
+        queue.sync {
+            defer { unread = 0 }
+            return "sound at \(Int(rate)) Hz, \(track.report())" + (unread > 0 ? ", unread \(unread)" : "")
+        }
+    }
+
+    /// Nothing is sent after this returns.
+    func stop() {
+        queue.sync {
+            closed = true
+            timer?.cancel()
+            timer = nil
+        }
     }
 }
 #else

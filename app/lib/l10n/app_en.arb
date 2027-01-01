@@ -1995,5 +1995,11 @@
   "@comCheaterBanned": {"description": "The big title when a match closed because someone in it was banned for cheating"},
   "comCheaterHint": "This match doesn’t count. Your Elo is safe.",
   "comLogHacking": "Ended: Critical Ops banned {name} for hacking",
-  "@comLogHacking": {"placeholders": {"name": {"type": "String"}}}
+  "@comLogHacking": {"placeholders": {"name": {"type": "String"}}},
+  "streamVoiceSheet": "For your voice on the stream, turn on the microphone in the Start Broadcast sheet before you start.",
+  "@streamVoiceSheet": {"x-pendingTranslation": true},
+  "streamVoiceNone": "Nobody hears you: the microphone was off in the Start Broadcast sheet. Stop, start again and turn it on there first.",
+  "@streamVoiceNone": {"x-pendingTranslation": true},
+  "streamVoiceSilent": "Nobody hears you: your microphone is on, but only silence comes from it. Check that it isn’t muted and that no other app or browser page uses it.",
+  "@streamVoiceSilent": {"x-pendingTranslation": true}
 }

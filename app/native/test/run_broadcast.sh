@@ -10,3 +10,7 @@ swiftc -O -swift-version 5 -I broadcast -L "$out" test/run_broadcast.swift -o "$
 "$out/check"
 swiftc -O -swift-version 5 ../ios/Broadcast/ScreenPacket.swift test/run_screen_packet.swift -o "$out/check_packet"
 "$out/check_packet"
+# Two files: the one with the checks has to be called main.swift.
+cp test/run_sound_track.swift "$out/main.swift"
+swiftc -O -swift-version 5 ../ios/Broadcast/SoundTrack.swift "$out/main.swift" -o "$out/check_sound"
+"$out/check_sound"
