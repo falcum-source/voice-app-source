@@ -250,6 +250,10 @@ class Desktop {
   /// Hides the window into the system tray (the icon is put there if it isn't yet).
   static Future<void> hideToTray() => _call('hideToTray');
 
+  /// Quitting: the runner ends the app within 9 seconds even if closing hangs, so it can't stay in the background
+  /// (with its tray icon) and make the next start open a second copy (windows/runner/links_windows.h EndWithin).
+  static Future<void> quitting() => _call('quitting');
+
   /// Opens the performance graph's own window (windows/runner/perf_graph.cpp), or brings it forward; [onClosed]
   /// hears when it's closed.
   static Future<void> openPerfGraph(void Function() onClosed) async {

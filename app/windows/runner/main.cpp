@@ -10,6 +10,7 @@
 #include "desktop.h"
 #include "flutter_window.h"
 #include "links_windows.h"
+#include "tray.h"
 #include "utils.h"
 #include "webrtc_library.h"
 #ifdef DESTINOVA_DFN
@@ -166,6 +167,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
   // Quitting (window_manager's destroy only ends this loop; the window and the engine are taken down from here).
   crash::Exiting();
+  // Nothing answers the window any more: its tray icon goes now, and if taking the rest down hangs, the copy is ended
+  // rather than left running in the background (links::EndWithin).
+  tray::Remove();
+  links::EndWithin(5000);
 
   ::CoUninitialize();
   return EXIT_SUCCESS;

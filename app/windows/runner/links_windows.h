@@ -34,6 +34,13 @@ void Stop();
 // forward. True when it was one, with |answer| to return from the message.
 bool Received(HWND window, LPARAM lparam, LRESULT* answer);
 
+// This copy is quitting: if it's still running |ms| from now, its tray icon is taken away and it's ended. A copy that
+// hangs while closing (a voice library's threads that never stop, say) would otherwise keep running in the background
+// for good, with its tray icon and the claim above: every later start waited for it, gave up and opened one more copy
+// (one more tray icon each time). Kept under HandOverToRunningApp's 10 seconds, so a start made meanwhile gets the
+// claim and opens as the one copy. Safe to call more than once (the earliest end wins) and from any thread.
+void EndWithin(DWORD ms);
+
 }  // namespace links
 
 #endif  // RUNNER_LINKS_WINDOWS_H_

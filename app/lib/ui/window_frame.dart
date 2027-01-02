@@ -124,6 +124,7 @@ class _CloseGuard with WindowListener {
   Future<void> quit() async {
     if (closing) return;
     closing = true;
+    await Desktop.quitting();
     await windowManager.hide();
     try {
       await beforeClose().timeout(const Duration(seconds: 4));

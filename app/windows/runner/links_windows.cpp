@@ -112,6 +112,17 @@ void Give(const std::string& link) {
   }
 }
 
+// EndWithin's thread.
+DWORD WINAPI EndLater(LPVOID parameter) {
+  const DWORD ms = *static_cast<DWORD*>(parameter);
+  delete static_cast<DWORD*>(parameter);
+  Sleep(ms);
+  // Still here: the icon first (ended without it, Explorer keeps showing it until the pointer passes over it).
+  tray::Remove();
+  TerminateProcess(GetCurrentProcess(), 0);
+  return 0;
+}
+
 }  // namespace
 
 std::string LinkArgument(const std::vector<std::string>& arguments) {
@@ -187,6 +198,16 @@ void Start(flutter::BinaryMessenger* messenger) {
 void Stop() {
   g_channel = nullptr;
   g_listening = false;
+}
+
+void EndWithin(DWORD ms) {
+  auto* wait = new DWORD(ms);
+  const HANDLE thread = CreateThread(nullptr, 0, EndLater, wait, 0, nullptr);
+  if (thread) {
+    CloseHandle(thread);
+  } else {
+    delete wait;
+  }
 }
 
 bool Received(HWND window, LPARAM lparam, LRESULT* answer) {

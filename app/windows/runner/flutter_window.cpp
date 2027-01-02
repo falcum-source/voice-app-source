@@ -708,6 +708,10 @@ bool FlutterWindow::OnCreate() {
           }
           desktop::SetShortcutIcon(ico, WideArgument(args, "name"));
           result->Success();
+        } else if (method == "quitting") {
+          // Quit chosen (lib/ui/window_frame.dart): however it goes from here, this copy is gone in 9 seconds.
+          links::EndWithin(9000);
+          result->Success();
         } else if (method == "hideToTray") {
           tray::HideWindow(GetHandle());
           result->Success();
