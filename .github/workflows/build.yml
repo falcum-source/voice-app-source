@@ -452,6 +452,9 @@ jobs:
               continue
             fi
             if [ -d previous/web/downloads ]; then cp -r previous/web/downloads site/web/; fi
+            # The live builds held for the owners, admins and chosen people (written by deploy-apps, read by the
+            # server): a release without apps, or with only one of them, mustn't drop them. Not on the test branch.
+            if [ -f previous/held-apps.json ]; then cp previous/held-apps.json site/; fi
             mv previous/.git site/
             # The website's update post, keeping the app builds' entries already on the branch.
             # A live release's post is held for the owners, admins and chosen people until the owner greenlights it

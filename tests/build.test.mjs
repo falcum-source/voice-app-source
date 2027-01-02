@@ -1135,3 +1135,39 @@ test('with PUBLIC_REPO everything the server and the apps read goes there, with 
   assert.equal(git('-C', bare, 'show', 'main:vps/reviewed-db.json'), '{"a":"b"}');
   assert.equal(git('-C', bare, 'rev-list', '--count', 'main'), '2');
 });
+
+test('a site deploy keeps the held live apps and the downloads already on the deploy branch', t => {
+  const step = job('deploy-site').split('      - name: Publish to the deploy branch\n')[1].split('\n      - ')[0];
+  const script = step.split('run: |\n')[1].replace(/^ {10}/gm, '');
+  const dir = mkdtempSync(join(tmpdir(), 'deploy-site-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim();
+  const bare = join(dir, 'me/public.git');
+  git('init', '-q', '--bare', '-b', 'main', bare);
+  const held = '{\n  "windows": { "build": 900, "name": "1.0.9" }\n}\n';
+  for (const [branch, files] of [['deploy', { 'held-apps.json': held, 'web/downloads/latest.json': '{"build":899}\n' }], ['deploy-test', { 'web/downloads/latest.json': '{}\n' }]]) {
+    const seed = join(dir, 'seed-' + branch);
+    git('init', '-q', '-b', branch, seed);
+    for (const [name, text] of Object.entries(files)) { mkdirSync(join(seed, name, '..'), { recursive: true }); writeFileSync(join(seed, name), text); }
+    git('-C', seed, 'add', '-A');
+    git('-C', seed, '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '-m', 'Deploy apps, held');
+    git('-C', seed, 'push', '-q', bare, branch);
+  }
+  // What the job has: the built site in out/, and the update-post helper with the website's notes.
+  const work = join(dir, 'work');
+  mkdirSync(join(work, 'out/web'), { recursive: true });
+  writeFileSync(join(work, 'out/web/index.html'), 'new site\n');
+  mkdirSync(join(work, '.github'), { recursive: true });
+  copyFileSync('.github/update-build.mjs', join(work, '.github/update-build.mjs'));
+  const run = (branch, release) => execFileSync('bash', ['-e', '-c', script], { cwd: work, stdio: 'pipe', env: { ...process.env,
+    DEPLOY_BRANCH: branch, RELEASE: release, APP_VERSION: '1.0.9', GITHUB_SHA: 'abcdef0123', PUBLISH_TOKEN: 'x', PUBLISH_REPO: 'me/public',
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${dir}/.insteadOf`, GIT_CONFIG_VALUE_0: 'https://x-access-token:x@github.com/' } });
+  run('deploy', 'true');
+  assert.equal(git('-C', bare, 'show', 'deploy:held-apps.json') + '\n', held);
+  assert.equal(git('-C', bare, 'show', 'deploy:web/downloads/latest.json'), '{"build":899}');
+  assert.equal(git('-C', bare, 'show', 'deploy:web/index.html'), 'new site');
+  // The test branch has none, and gets none.
+  run('deploy-test', 'false');
+  assert.equal(git('-C', bare, 'show', 'deploy-test:web/index.html'), 'new site');
+  assert.doesNotMatch(git('-C', bare, 'ls-tree', '-r', '--name-only', 'deploy-test'), /held-apps\.json/);
+});
