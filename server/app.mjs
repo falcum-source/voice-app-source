@@ -37,6 +37,7 @@ import { legalRoutes } from './legal.mjs';
 import { appLinkRoutes, isShortInvite, RESERVED_PATHS } from './app-links.mjs';
 import { canDrawCards, inviteCard } from './invite-card.mjs';
 import { createOutboundGuard } from './outbound.mjs';
+import { SPAM_MUTES } from './spam-guard.mjs';
 import { createModeration, userByName } from './moderation.mjs';
 import { handleFor, shownName } from './db.mjs';
 import { chatWaits, copyWrites, liveEntries, writeMark } from './live.mjs';
@@ -1388,6 +1389,7 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     checkVideo: (...a) => moderation.checkVideo(...a),
     mutedUntil: (...a) => mutedUntil(...a),
     onBlockedWord: (...a) => wordFilterStrike(...a),
+    onSpam: (...a) => muteForSpam(...a),
     updateNotes,
     updateHeld: notes => releases.notesHeld(notes),
     isAdmin: user => moderation.isAdmin(user),
@@ -3948,6 +3950,24 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
     return `You’ve been muted for ${forHowLong(minutes)}.${removeNext ? ` Next time you’ll be ${p.removal === 'ban' ? 'banned' : 'removed'}.` : ''}`;
   }
 
+  /// Mutes someone who sends the way a script does (spam-guard.mjs), and returns what they're told. Destinova's admins
+  /// hear of it from the second time on.
+  function muteForSpam(group, userId, channelId, minutes) {
+    const long = forHowLong(minutes);
+    mq.put.run(group.id, userId, now() + minutes * 60e3);
+    setVoiceMuted(group.id, userId).catch(toldFailed);
+    chat.audit(group.id, userId, `was muted for ${long} by the spam guard`);
+    dashboard.record(group.id, 'mute', userId, { detail: `${long}, by the spam guard` });
+    chat.postNotice(channelId, userId, 'mute', `${nameOf(userId)}, you’ve been muted for ${long}.`);
+    groupChanged(group.id);
+    const user = q.userById.get(userId);
+    if (user && minutes > SPAM_MUTES[0]) {
+      moderation.addReport({ target: user, groupId: group.id, source: 'security', category: 'spam',
+        reason: `Sends messages the way a script does. Muted for ${long} in ${group.name}.` });
+    }
+    return `You’ve been muted for ${long}.`;
+  }
+
   const muteNotices = new Map(); // `group:user` → when the channel last told them
   app.post('/api/groups/:groupId/members/:userId/mute', auth, route(async req => {
     const group = allowedGroup(req, 'mute');
@@ -6359,6 +6379,10 @@ export function createApp({ db, liveKit, comOwnerEmailHash = null, securityKey =
 
   // ---------- Text channels ----------
   chat.routes(app, { auth, route, sendLimit: limiter(messagesPer10s ?? 20, 10e3, req => req.user.id),
+    // Tickets, their replies and reactions, which the limits on messages (chat.mjs checkSendRate) don't count.
+    ticketLimit: limiter(messagesPer10s ?? 10, 600e3, req => req.user.id),
+    replyLimit: limiter(messagesPer10s ?? 15, 60e3, req => req.user.id),
+    reactLimit: limiter(Math.max(40, messagesPer10s ?? 0), 10e3, req => req.user.id),
     pictureLimit: limiter(60, 600e3, req => req.user.id), raw: express.raw,
     adminAs: [limiter(120, 60e3, req => req.ip), adminAs] });
   creatorAlerts({ app, auth, route, db, chat, now, transaction, fail, liveChannels, liveTickMs, liveCheckMs,

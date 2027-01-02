@@ -20,6 +20,7 @@ import { createMentions } from './mentions.mjs';
 import { shownName } from './db.mjs';
 import { BLOCKED_TEXT, hasBlockedWord, hasProfanity } from './word-filter.mjs';
 import { hasLink } from './links.mjs';
+import { createSpamGuard } from './spam-guard.mjs';
 
 export const reactionEmojis = ['❤️', '👍', '😂', '😮', '😢', '🙏'];
 /// How many different emojis one person can put on a message, and how many different ones a message can have.
@@ -129,7 +130,7 @@ export function viewerPlatform(req) {
 }
 
 export function createChat({ db, fail, text, now, transaction, memberGroup, allowedGroup, can, listGrants, titleOf = null, onDmActivity = () => {}, onRead = () => {}, onPing = () => {}, onMessage = () => {},
-  keyVersion = () => false, checkPicture = async () => {}, checkVideo = async () => {}, customEmoji = () => false, groupChanged = () => {}, mutedUntil = () => null, onBlockedWord = () => '',
+  keyVersion = () => false, checkPicture = async () => {}, checkVideo = async () => {}, customEmoji = () => false, groupChanged = () => {}, mutedUntil = () => null, onBlockedWord = () => '', onSpam = () => '',
   comLimited = () => false, canJoinTeam = () => false, comStaff = () => false, copsPlayer = null, rolePings = () => [], linkLimits = () => ({ noLinks: false, noEmbeds: false }), updateNotes = null, appTitle = 'Destinova', isOwner = () => false, isAdmin = () => false, onServerMessage = () => {}, onTalk = () => {}, media,
   copies, outbound, messagesPer10s, hiddenFrom = () => false, activeUser = () => true, updateHeld = () => false }) {
   db.function('viewer_sees_held', { deterministic: false }, viewerSeesHeld);
@@ -526,9 +527,26 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
   /// Refuses a message sent too soon in a slow-mode channel. The words say how long is left, so apps from before slow
   /// mode (which only show the error) still make sense of it.
   function notTooSoon(channel, group, userId) {
-    checkSendRate(channel.id, userId);
+    try {
+      checkSendRate(channel.id, userId);
+    } catch (error) {
+      // Carrying on regardless of "Too many messages" is what a script does.
+      const minutes = spamWatched(group, userId) && spam.refused(group.id, userId);
+      if (minutes) fail(403, onSpam(group, userId, channel.id, minutes));
+      throw error;
+    }
     const left = slowModeLeft(channel, group, userId);
     if (left > 0) fail(429, `Slow mode: you can send another message in ${waitWords(left)}.`);
+  }
+  // Scripts that fill a server while staying inside the limits above (spam-guard.mjs). Never the owner or moderators.
+  const spam = createSpamGuard({ now });
+  const spamWatched = (group, userId) => messagesPer10s == null && group.kind === 'server'
+    && !['manage_messages', 'manage_channels', 'mute', 'kick', 'ban'].some(x => can(group, userId, x));
+  /// Mutes whoever sends the way a script does, instead of sending [words]. Right before the message is written.
+  function notSpam(channel, group, user, words) {
+    if (!spamWatched(group, user.id)) return;
+    const minutes = spam.sending(group.id, user.id, channel.id, words, { isNew: user.created_at > now() - 864e5 });
+    if (minutes) fail(403, onSpam(group, user.id, channel.id, minutes));
   }
   /// Refuses words that have one of the server's blocked words (Server settings → Word filter), or, with its
   /// profanity filter on, swearing or a slur from the built-in list. It applies to
@@ -1320,7 +1338,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
   const combos = createCombos({ db, fail, now, text, transaction, isOwner, can, channelFor, access,
     mayWriteIn, allowedWords, allowedLinks, pictureShape, bump, groupChanged });
 
-  function routes(app, { auth, route, sendLimit, pictureLimit = (req, res, next) => next(), raw, adminAs = null }) {
+  function routes(app, { auth, route, sendLimit, ticketLimit, replyLimit, reactLimit, pictureLimit = (req, res, next) => next(), raw, adminAs = null }) {
     // Whether you get a notification for each update posted in an updates channel.
     app.put('/api/channels/:channelId/follow', auth, route(req => {
       const { channel, group } = channelFor(req);
@@ -1531,6 +1549,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
       // Everyone in a role it @mentions, or @everyone / @here (for those allowed, see rolePings in app.mjs), who can see the channel.
       const roleTagged = enc || group.kind !== 'server' ? []
         : rolePings(group, req.user, words).filter(uid => uid !== req.user.id && access(channel, group, uid).view);
+      notSpam(channel, group, req.user, words);
       outbound.send(req, group, channel, enc ? null : words, () => {
         q.insertMessage.run(id, channel.id, req.user.id, words, replyTo, now(), picture?.id ?? null, enc, req.body.forwarded === true ? 1 : 0,
           replyTo && noReplyPing ? 1 : 0, tag);
@@ -1886,7 +1905,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
     }));
 
     // Edit your own message.
-    app.patch('/api/messages/:messageId', auth, route(req => {
+    app.patch('/api/messages/:messageId', auth, sendLimit, route(req => {
       const { message } = messageFor(req);
       if (message.user_id !== req.user.id) fail(403, 'You can only edit your own messages.');
       if (message.deleted) fail(400, 'That message was deleted.');
@@ -1968,7 +1987,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
     // React with any emoji (or one of the server's own). With `multi` (newer apps) each emoji is toggled on its own,
     // so one person can put several on a message; the same one again takes just that one off. Without it (apps from
     // before), a new one replaces all of yours and the same one again (or an empty one) takes yours off.
-    app.post('/api/messages/:messageId/react', auth, route(req => {
+    app.post('/api/messages/:messageId/react', auth, reactLimit, route(req => {
       const { message, group } = messageFor(req);
       if (message.deleted) fail(400, 'That message was deleted.');
       notMuted(group, req.user.id);
@@ -2018,7 +2037,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
       emojis: q.recentEmojis.all(req.user.id, RECENT_EMOJIS).map(r => r.emoji),
     })));
 
-    ticketRoutes(app, { auth, route, sendLimit });
+    ticketRoutes(app, { auth, route, sendLimit, ticketLimit, replyLimit });
     combos.routes(app, { auth, route, sendLimit });
     guessRoutes(app, { auth, route, sendLimit, adminAs, takeVideo });
     pollRoutes(app, { auth, route, sendLimit });
@@ -2111,6 +2130,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
       const at = now();
       // What apps from before polls show: the question and the options, and that updating lets them vote.
       const standIn = `📊 Poll: ${question}\n${given.map((o, i) => `${i + 1}. ${o}`).join('\n')}\nUpdate Destinova to vote.`;
+      notSpam(channel, group, req.user, standIn);
       outbound.send(req, group, channel, standIn, () => {
         q.insertMessage.run(id, channel.id, req.user.id, standIn, null, at, null, null, 0, 0, null);
         pq.insert.run(id, question, JSON.stringify(given), req.body?.multi === true ? 1 : 0, duration ? at + duration * 1000 : null);
@@ -2399,7 +2419,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
     return true;
   }
 
-  function ticketRoutes(app, { auth, route, sendLimit }) {
+  function ticketRoutes(app, { auth, route, sendLimit, ticketLimit, replyLimit }) {
     // The channel’s tickets, the most voted first (then the most recently active), and what you may do in it.
     app.get('/api/channels/:channelId/tickets', auth, route(req => {
       const { channel, group } = ticketsChannel(req, req.params.channelId);
@@ -2431,7 +2451,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
       return { settings: settingsShape(settings, group, req.user.id) };
     }));
 
-    app.post('/api/channels/:channelId/tickets', auth, sendLimit, route(req => {
+    app.post('/api/channels/:channelId/tickets', auth, sendLimit, ticketLimit, route(req => {
       const { channel, group } = ticketsChannel(req, req.params.channelId, { send: true });
       mayWriteIn(group, req.user.id);
       const settings = ticketSettings(channel);
@@ -2444,6 +2464,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
       const pictures = chosenPictures(req, channel);
       const id = randomUUID();
       const at = now();
+      notSpam(channel, group, req.user, title + '\n' + body);
       outbound.send(req, group, channel, title + '\n' + body, () => {
         const { n: number } = tq.next.get(channel.id);
         q.notRead.run(number, channel.id, number);
@@ -2477,7 +2498,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
       };
     }));
 
-    app.post('/api/tickets/:ticketId/replies', auth, sendLimit, route(req => {
+    app.post('/api/tickets/:ticketId/replies', auth, sendLimit, replyLimit, route(req => {
       const { ticket, channel, group } = ticketFor(req, { send: true });
       mayWriteIn(group, req.user.id);
       const pictures = chosenPictures(req, channel);
@@ -2487,6 +2508,7 @@ export function createChat({ db, fail, text, now, transaction, memberGroup, allo
       allowedWords(group, words, null, req.user.id, channel.id);
       allowedLinks(group, req.user.id, words, null);
       const at = now();
+      notSpam(channel, group, req.user, words);
       outbound.send(req, group, channel, words, () => {
         tq.reply.run(randomUUID(), ticket.id, req.user.id, null, words, at, pictures.length ? JSON.stringify(pictures) : null);
         keepPictures(pictures);
